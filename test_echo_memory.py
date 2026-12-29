@@ -6,12 +6,16 @@ import json
 import os
 import re
 import shutil
+import site
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+from build_source import FILES
 from mnema_light import MnemaLight
 
 
@@ -543,6 +547,74 @@ class GroqClientOptions(unittest.TestCase):
         client = echo.groq_client("gsk_" + "x"*30, timeout=5, max_retries=0)
         self.addCleanup(client.close)
         self.assertEqual((client.timeout, client.max_retries), (5, 0))
+
+
+class InstalledFolder(unittest.TestCase):
+    """Runs a copy of the packaged files in a fresh process, without ECHO_DATA_DIR."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.user = Path(tmp.name).resolve() / "user"
+        self.folder = self.user.parent / "echo"
+        for name in FILES:
+            target = self.folder / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(__file__).parent / name, target)
+
+    def run_echo(self, expression, **extra):
+        # The home folder is temporary, so a failed lookup cannot open the real memory of whoever runs the tests.
+        env = dict(os.environ, HOME=str(self.user), XDG_DATA_HOME=str(self.user), LOCALAPPDATA=str(self.user),
+                   PYTHONUSERBASE=site.getuserbase(), **extra)
+        env.pop("ECHO_DATA_DIR", None)
+        code = "import json, echo; client = echo.app.test_client(); print(json.dumps(" + expression + "))"
+        result = subprocess.run([sys.executable, "-c", code], cwd=self.folder, env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_database_beside_echo_py_is_still_used(self):
+        MnemaLight(self.folder).change("remember", "editor", "Vim")
+        facts = self.run_echo("client.get('/api/memory').json['facts']")
+        self.assertEqual([(f["key"], f["value"]) for f in facts], [("editor", "Vim")])
+        self.assertFalse(self.user.exists())
+
+    def test_old_json_files_beside_echo_py_are_still_used(self):
+        for name, content, expected in (("echo_long_memory.json", {"facts": ["Likes Vim"]}, [1, 0]),
+                                        ("echo_dreams.json", {"thoughts": [{"text": "A quiet note"}]}, [0, 1])):
+            with self.subTest(name=name):
+                (self.folder / name).write_text(json.dumps(content), encoding="utf-8")
+                status = self.run_echo("client.get('/memory-status').json")
+                self.assertEqual([status["memory_status"]["pending_count"], status["dream_status"]["dream_count"]],
+                                 expected)
+                self.assertTrue((self.folder / "echo_mnema_light.sqlite3").is_file())
+                self.assertFalse(self.user.exists())
+                (self.folder / name).unlink()
+                (self.folder / "echo_mnema_light.sqlite3").unlink()
+
+    def test_database_inside_echo_app_is_ignored(self):
+        MnemaLight(self.folder / "echo_app").change("remember", "editor", "Vim")
+        self.assertEqual(self.run_echo("client.get('/api/memory').json['facts']"), [])
+        self.assertFalse((self.folder / "echo_mnema_light.sqlite3").exists())
+        self.assertTrue(self.user.exists())
+
+    def test_images_beside_echo_py_are_served_with_svg_fallback(self):
+        types = "[client.get(p).mimetype for p in ('/echo-image', '/echo-gif', '/face')]"
+        self.assertEqual(self.run_echo(types), ["image/svg+xml"] * 3)
+        (self.folder / "echo.jpg").write_bytes(b"jpg")
+        self.assertEqual(self.run_echo(types), ["image/jpeg", "image/jpeg", "image/svg+xml"])
+        (self.folder / "echo.gif").write_bytes(b"gif")
+        self.assertEqual(self.run_echo("[client.get(p).get_data(as_text=True) for p in ('/echo-image', '/echo-gif')]"),
+                         ["jpg", "gif"])
+
+    def test_model_name_is_filled_in_and_escaped(self):
+        page = self.run_echo("client.get('/').get_data(as_text=True)", ECHO_GROQ_MODEL="""a<b>&"c'""")
+        self.assertEqual(page.count("a&lt;b&gt;&amp;&quot;c&#x27;"), 2)
+        self.assertNotIn("a<b>", page)
+        self.assertNotIn("__ECHO_", page)
+
+    def test_page_script_turns_newlines_into_breaks(self):
+        self.assertIn(r"replace(/\n/g, '<br>')", self.run_echo("client.get('/').get_data(as_text=True)"))
 
 
 if __name__ == "__main__":
