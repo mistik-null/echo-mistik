@@ -43,7 +43,7 @@ Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory comman
 3. Restart Echo and type **/recall editor**. The result is **editor = Kate**.
 4. Type **/forget editor** and ask again. Echo reports that it has no confirmed memory for that key.
 
-**/memories** lists all current entries. Echo also understands explicit phrases such as “Remember that my editor is Vim”, “Update my editor to Kate”, “What is my editor?” and “Forget my editor”. Use the same key for the same topic. Different keys can represent different meanings. The store does not try to reconcile arbitrary paraphrases automatically.
+**/memories** lists all current entries. Echo also understands explicit phrases such as “Remember that my editor is Vim”, “Update my editor to Kate”, “What is my editor?” and “Forget my editor”. These phrases must say “my”. Sentences about “the” or “our” something, and requests about a key that was never saved, go to the model as ordinary chat. Use the same key for the same topic. Different keys can represent different meanings. The store does not try to reconcile arbitrary paraphrases automatically.
 
 ## How decisions work
 
@@ -51,15 +51,19 @@ Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory comman
 - A correction commits one replacement in SQLite. The dashboard checks the revision you edited, so a second open tab cannot silently overwrite a newer decision.
 - Forgetting clears the stored value and keeps a key tombstone. Explicitly remembering the key again restores it. A suggested fact cannot restore a forgotten key.
 - History records the action, source, time and preceding revision. It omits previous values.
-- Ordinary chat ranks all current keys by matching words and supplies up to 12 relevant entries to the model. A general memory recap uses the most recent entries. Exact key lookup reads the entire store and returns the saved value directly.
+- Ordinary chat supplies up to 12 confirmed facts to the model with every message. With 12 or fewer saved facts, all of them are supplied, including facts unrelated to the message. Above 12, facts that share words with the message come first and the most recent facts fill the remaining places.
+- The chat lists the supplied keys under each model reply as “Facts available for this reply”. Echo cannot tell whether the model used them.
+- With more than 12 facts, the model may say it has no confirmed memory of a fact that is saved but was not supplied. **/recall** and **/memories** read the whole store.
+- Exact key lookup reads the entire store and returns the saved value directly.
 - Groq can propose candidate memories from recent user messages. The review queue lets you name or edit each candidate and confirm or dismiss it. An explicit confirmation makes it eligible for chat. Dismissing a suggestion suppresses repeats of the same key and value.
-- Changing confirmed memory starts a fresh model context for existing chats. This prevents a corrected or forgotten value from returning through earlier turns. The existing browser transcript stays visible. Replies and background writes that are still running across a memory change are discarded when stale.
+- Changing confirmed memory starts a fresh model context for existing chats. This prevents a corrected or forgotten value from returning through earlier turns. The existing browser transcript stays visible, and a notice in the chat says that the context was reset. Replies and background writes that are still running across a memory change are discarded when stale.
+- The mood and topic panel is a simple keyword estimate. It does not show the model’s reasoning or affect replies.
 - The dream journal remains available to read. Dreams, unreviewed suggestions and old summaries are excluded from factual recall.
 - General model replies can still make mistakes. **/recall** gives the authoritative result for a named key.
 
 ## Data and upgrades
 
-Echo is a single-user local app bound to the loopback interface. The memory database is **echo_mnema_light.sqlite3**. On a fresh Linux installation the default folder is **~/.local/share/echo-mistik** or **$XDG_DATA_HOME/echo-mistik**. On macOS it is **~/Library/Application Support/echo-mistik**. On Windows it is **%LOCALAPPDATA%\echo-mistik**. An existing portable installation with its database or v0.2 JSON files beside **echo.py** continues to use that folder. Each **ECHO_DATA_DIR** is an independent store.
+Echo is a single-user local app bound to the loopback interface. It answers only requests addressed to **127.0.0.1** or **localhost**, on any port, which stops other websites from reaching it through DNS rebinding. The memory database is **echo_mnema_light.sqlite3**. On a fresh Linux installation the default folder is **~/.local/share/echo-mistik** or **$XDG_DATA_HOME/echo-mistik**. On macOS it is **~/Library/Application Support/echo-mistik**. On Windows it is **%LOCALAPPDATA%\echo-mistik**. An existing portable installation with its database or v0.2 JSON files beside **echo.py** continues to use that folder. Each **ECHO_DATA_DIR** is an independent store.
 
 To try the upgrade on your existing notes, stop old Echo and **copy** its **echo_long_memory.json** and **echo_dreams.json** into a separate data folder. Start the new version against that copy. For example, on Linux Mint, after creating the virtual environment above
 
@@ -69,7 +73,7 @@ Use the same folder for subsequent runs. On the first launch against a folder, t
 
 Individual edits and forget operations affect the live store. Original JSON files, earlier transcripts, backups and any data already sent to Groq may still contain previous values. The **Clear local memory** button explicitly clears the active store and removes old Echo JSON files in that selected data folder. Use a copy when testing.
 
-SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and selected confirmed facts. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
+SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and up to 12 confirmed facts. This is more than in the original 0.3.0 release, which sent only facts that matched the message. A saved allergy or name, for example, now goes to Groq even when you ask about something else. Do not confirm facts that you do not want to send. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
 
 ## Verification and source
 
@@ -77,7 +81,7 @@ With the dependencies installed, run the following in the extracted folder
 
     python -m unittest discover -v
 
-The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
+The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents, local request checks and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
 
 The builder creates `dist/Echo_Mnema_Light_0.3.0.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
 

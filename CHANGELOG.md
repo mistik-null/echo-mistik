@@ -1,5 +1,17 @@
 # Echo release notes
 
+## Unreleased
+
+- **Privacy change:** more confirmed facts are now sent to Groq. Every ordinary chat message carries up to 12 confirmed facts, including facts unrelated to the message. Previously only matching facts were sent.
+- Natural-language memory phrases now require “my”. Sentences such as “Change the subject to cooking” go to the model, as do requests about a key that was never saved. “What is the editor?” and “What is editor?” are no longer answered from the store. Slash commands are unchanged.
+- A natural request to correct or forget an already forgotten key now answers “No confirmed memory”.
+- Each model reply lists the facts that were available to it. Echo does not know which of them the model used.
+- The system prompt asks the model to say when it has no confirmed memory of a personal fact. This is an instruction, not a guarantee.
+- The side panel no longer shows invented thinking steps, an inner note or a person model. The mood and topic display remains, labelled as a simple keyword estimate, and matches whole words.
+- Requests with a Host other than 127.0.0.1 or localhost are refused. `/reset` returns 400 for JSON that is not an object.
+- The chat shows a notice when a memory change resets its context.
+- No database schema or dependency changes.
+
 ## v0.3.0 · Mnema Light
 
 - Confirm, recall, correct and forget named facts in chat or the memory dashboard. These operations work offline.
