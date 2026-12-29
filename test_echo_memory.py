@@ -23,8 +23,10 @@ def setUpModule():
     tmp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(tmp.cleanup)
     with patch.dict(os.environ, {"ECHO_DATA_DIR":tmp.name}):
-        global echo
+        global config, echo, provider
         echo = importlib.import_module("echo")
+        config = importlib.import_module("echo_app.config")
+        provider = importlib.import_module("echo_app.provider")
 
 
 def answer(text):
@@ -40,9 +42,9 @@ class RouteFixture(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = MnemaLight(tmp.name)
-        self.enter_patch(patch.object(echo, "echo_memory", self.store))
+        self.enter_patch(patch.object(config, "echo_memory", self.store))
         self.worker = self.enter_patch(patch.object(echo, "schedule_background_cognition"))
-        self.provider = self.enter_patch(patch.object(echo, "groq_client"))
+        self.provider = self.enter_patch(patch.object(provider, "groq_client"))
         self.create = self.provider.return_value.chat.completions.create
         self.create.return_value = answer("Ordinary model reply.")
         with echo.sessions_lock:
@@ -368,7 +370,7 @@ class MemoryClaimNotes(RouteFixture):
         reply = "Good morning. " + CLAIM + " Shall we begin?"
         self.assertEqual(self.ask(reply=reply), [CLAIM])
         self.assertEqual(len(self.judged), 1)
-        self.assertEqual(self.judged[0]["model"], echo.GROQ_MODEL)
+        self.assertEqual(self.judged[0]["model"], config.GROQ_MODEL)
 
     def test_ordinary_reply_makes_no_extra_call(self):
         self.assertEqual(self.ask(reply="A queue is first in, first out."), [])
@@ -478,8 +480,8 @@ class MemoryClaimNotes(RouteFixture):
 
     def test_judge_uses_the_users_key_a_short_timeout_and_no_client_retries(self):
         self.ask()
-        self.provider.assert_called_with("gsk_" + "x"*30, timeout=echo.CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
-        self.assertLessEqual(echo.CLAIM_CHECK_TIMEOUT_SECONDS, 10)
+        self.provider.assert_called_with("gsk_" + "x"*30, timeout=config.CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
+        self.assertLessEqual(config.CLAIM_CHECK_TIMEOUT_SECONDS, 10)
 
     def test_html_in_a_claim_is_returned_verbatim(self):
         claim = "You told me <img src=x onerror=alert(1)> is your sister."
@@ -544,7 +546,7 @@ class MemoryClaimNotes(RouteFixture):
 
 class GroqClientOptions(unittest.TestCase):
     def test_options_reach_the_client(self):
-        client = echo.groq_client("gsk_" + "x"*30, timeout=5, max_retries=0)
+        client = provider.groq_client("gsk_" + "x"*30, timeout=5, max_retries=0)
         self.addCleanup(client.close)
         self.assertEqual((client.timeout, client.max_retries), (5, 0))
 

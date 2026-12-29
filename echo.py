@@ -13,52 +13,16 @@ import re
 import threading
 import os
 import sqlite3
-import sys
 from html import escape
 from pathlib import Path
 from datetime import datetime, timedelta
 from mistikguard.audit_judge import SUPPORTED, UNSUPPORTED, judge_claim_detailed
 from mistikguard.memory_audit import audit_reply
-from mnema_light import MnemaLight, MemoryInput, MemoryConflict, MemoryMissing
+from echo_app import config, provider
+from mnema_light import MemoryInput, MemoryConflict, MemoryMissing
 
 # Mistikguard logs claims at debug level and raw provider errors as warnings. Both can contain chat text.
 logging.getLogger("mistikguard").disabled = True
-
-# ── CONFIG ─────────────────────────────────────────────
-MAX_MESSAGE_LENGTH = 2000
-RATE_LIMIT_SECONDS = 3
-SESSION_TIMEOUT_MINUTES = 60
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-GROQ_MODEL = os.environ.get("ECHO_GROQ_MODEL") or "openai/gpt-oss-120b"
-PORT = 5000
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-def memory_directory():
-    override = os.environ.get("ECHO_DATA_DIR")
-    if override:
-        return Path(override).expanduser()
-    # Existing portable installations keep their memory when the app is upgraded in place.
-    nearby = Path(BASE_DIR)
-    if any((nearby / name).is_file() for name in
-           ("echo_mnema_light.sqlite3", "echo_long_memory.json", "echo_dreams.json")):
-        return nearby
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return base / "echo-mistik"
-
-
-DATA_DIR = memory_directory()
-
-BACKGROUND_COGNITION_MIN_MESSAGES = 6
-MEMORY_EXTRACTION_COOLDOWN_SECONDS = 300
-DREAM_COOLDOWN_SECONDS = 3600
-MAX_CLAIM_CHECKS = 2
-CLAIM_CHECK_TIMEOUT_SECONDS = 6
-JUDGE_MESSAGE_LIMIT = 6  # Mistikguard's judge reads only this many recent messages.
 
 ECHO_FOUNDATION = """You are Echo — the simplified public echo of Mistik.
 
@@ -137,17 +101,11 @@ You are Echo — the public resonance of Mistik, now with light local memory and
 
 background_cognition_lock = threading.Lock()
 last_background_cognition = 0.0
-echo_memory = MnemaLight(DATA_DIR)
-
-
-def groq_client(api_key, **options):
-    from openai import OpenAI
-    return OpenAI(api_key=api_key, base_url=GROQ_BASE_URL, **options)
 
 
 def combine_older_messages(messages):
     """Fit every message into the entries the judge reads, by joining the oldest into one."""
-    extra = len(messages) - JUDGE_MESSAGE_LIMIT
+    extra = len(messages) - config.JUDGE_MESSAGE_LIMIT
     if extra <= 0:
         return messages
     return ["\n- ".join(messages[:extra + 1])] + messages[extra + 1:]
@@ -159,16 +117,16 @@ def find_unsupported_claims(api_key, reply, user_messages, epoch):
     """
     unsupported = []
     try:
-        facts = [f"{row['label']} = {row['value']}" for row in echo_memory.entries()]
-        flagged = audit_reply(reply, facts, user_messages)[:MAX_CLAIM_CHECKS]
+        facts = [f"{row['label']} = {row['value']}" for row in config.echo_memory.entries()]
+        flagged = audit_reply(reply, facts, user_messages)[:config.MAX_CLAIM_CHECKS]
         if not flagged:
             return []
-        client = groq_client(api_key, timeout=CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
+        client = provider.groq_client(api_key, timeout=config.CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
         for claim in flagged:
-            current, relevant = echo_memory.snapshot(claim["sentence"])
+            current, relevant = config.echo_memory.snapshot(claim["sentence"])
             if current != epoch:
                 break  # The caller discards this reply, so do not send anything more.
-            result = judge_claim_detailed(client, GROQ_MODEL, claim["sentence"],
+            result = judge_claim_detailed(client, config.GROQ_MODEL, claim["sentence"],
                                           [f"{fact['key']} = {fact['value']}" for fact in relevant],
                                           combine_older_messages(user_messages))
             if result.status == UNSUPPORTED:
@@ -181,7 +139,7 @@ def find_unsupported_claims(api_key, reply, user_messages, epoch):
 
 
 def suggest_memories(client, history, epoch):
-    if not echo_memory.reserve_job("suggest", epoch, MEMORY_EXTRACTION_COOLDOWN_SECONDS):
+    if not config.echo_memory.reserve_job("suggest", epoch, config.MEMORY_EXTRACTION_COOLDOWN_SECONDS):
         return
     user_turns = [m["content"][:360] for m in history[-24:] if m["role"] == "user"]
     prompt = (
@@ -191,7 +149,7 @@ def suggest_memories(client, history, epoch):
         'personal details, assumptions, and temporary observations. Use an empty array if unsure.'
     )
     response = client.chat.completions.create(
-        model=GROQ_MODEL, messages=[{"role": "system", "content": prompt},
+        model=config.GROQ_MODEL, messages=[{"role": "system", "content": prompt},
                                   {"role": "user", "content": json.dumps(user_turns, ensure_ascii=False)}],
         temperature=0.2, max_completion_tokens=1200)
     raw = (response.choices[0].message.content or "").strip()
@@ -202,14 +160,14 @@ def suggest_memories(client, history, epoch):
     except ValueError:
         return
     if isinstance(data, dict):
-        echo_memory.stage(data.get("suggestions"), epoch)
+        config.echo_memory.stage(data.get("suggestions"), epoch)
 
 
 class EchoDreamState:
     """Display-only observations from conversations."""
 
     def get_public_status(self):
-        return echo_memory.dream_status()
+        return config.echo_memory.dream_status()
 
     def detect_local_patterns(self, history, epoch):
         user_msgs = [
@@ -238,14 +196,14 @@ class EchoDreamState:
 
         added = False
         for observation in observations[:2]:
-            added = echo_memory.add_dream(observation, "pattern", epoch) or added
+            added = config.echo_memory.add_dream(observation, "pattern", epoch) or added
         return added
 
     def maybe_generate_reflection(self, client, model, history, epoch):
-        if len(history) < BACKGROUND_COGNITION_MIN_MESSAGES:
+        if len(history) < config.BACKGROUND_COGNITION_MIN_MESSAGES:
             return False
 
-        if not echo_memory.reserve_job("reflect", epoch, DREAM_COOLDOWN_SECONDS):
+        if not config.echo_memory.reserve_job("reflect", epoch, config.DREAM_COOLDOWN_SECONDS):
             return False
 
         convo_lines = []
@@ -279,7 +237,7 @@ Return only the sentence."""
                 max_completion_tokens=700,
             )
             thought = resp.choices[0].message.content.strip().strip('"').strip("'")
-            return echo_memory.add_dream(thought, "reflection", epoch)
+            return config.echo_memory.add_dream(thought, "reflection", epoch)
         except Exception as e:
             print("Echo dream reflection error:", type(e).__name__)
             return False
@@ -297,7 +255,7 @@ def build_conscience_context():
 def schedule_background_cognition(api_key, history_snapshot, epoch):
     global last_background_cognition
 
-    if len(history_snapshot) < BACKGROUND_COGNITION_MIN_MESSAGES:
+    if len(history_snapshot) < config.BACKGROUND_COGNITION_MIN_MESSAGES:
         return
 
     now = time.time()
@@ -308,10 +266,10 @@ def schedule_background_cognition(api_key, history_snapshot, epoch):
 
     def _worker():
         try:
-            client = groq_client(api_key)
+            client = provider.groq_client(api_key)
             echo_dreams.detect_local_patterns(history_snapshot, epoch)
             suggest_memories(client, history_snapshot, epoch)
-            echo_dreams.maybe_generate_reflection(client, GROQ_MODEL, history_snapshot, epoch)
+            echo_dreams.maybe_generate_reflection(client, config.GROQ_MODEL, history_snapshot, epoch)
         except Exception as e:
             print("Echo background cognition error:", type(e).__name__)
 
@@ -424,7 +382,7 @@ def take_context_notice(session):
 
 def get_or_create_session(session_id, epoch):
     now = datetime.now()
-    cutoff = now - timedelta(minutes=SESSION_TIMEOUT_MINUTES)
+    cutoff = now - timedelta(minutes=config.SESSION_TIMEOUT_MINUTES)
     with sessions_lock:
         expired = [sid for sid, item in sessions.items() if item["last_activity"] < cutoff]
         for sid in expired:
@@ -434,7 +392,7 @@ def get_or_create_session(session_id, epoch):
             raise MemoryConflict("Memory changed. Please send your question again.")
         if session is None or session["epoch"] != epoch:
             if session is None or session["cleared"]:
-                echo_memory.visit(new_session=True)
+                config.echo_memory.visit(new_session=True)
             lost_context = bool(session and (session["history"] or session["context_reset"]))
             session = {"history": [], "user_messages": [], "epoch": epoch, "turn": 0,
                        "context_reset": lost_context, "cleared": False,
@@ -459,15 +417,13 @@ def reset_session(session_id):
 def check_rate_limit(ip):
     now = time.time()
     with ip_lock:
-        if now - ip_last_request.get(ip, 0) < RATE_LIMIT_SECONDS: return False
+        if now - ip_last_request.get(ip, 0) < config.RATE_LIMIT_SECONDS: return False
         ip_last_request[ip] = now
         return True
 
-def validate_api_key(key):
-    return isinstance(key, str) and key.startswith("gsk_") and 20 <= len(key) <= 200 and re.match(r"^gsk_[A-Za-z0-9]+$", key)
 
 def web_file(name):
-    return Path(BASE_DIR, "echo_app", "web", name).read_text(encoding="utf-8")
+    return Path(config.BASE_DIR, "echo_app", "web", name).read_text(encoding="utf-8")
 
 
 CHAT_PAGE = (web_file("chat.html").replace("__ECHO_CSS__", web_file("chat.css"))
@@ -492,11 +448,11 @@ def keep_local_responses_private(response):
 
 @app.route("/")
 def index():
-    return Response(CHAT_PAGE.replace("__ECHO_MODEL__", escape(GROQ_MODEL)), mimetype="text/html")
+    return Response(CHAT_PAGE.replace("__ECHO_MODEL__", escape(config.GROQ_MODEL)), mimetype="text/html")
 
 @app.route("/echo-image")
 def echo_image():
-    img_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "echo.jpg")
+    img_path = os.path.join(config.BASE_DIR, "echo.jpg")
     if os.path.exists(img_path):
         with open(img_path, "rb") as f:
             data = f.read()
@@ -505,7 +461,7 @@ def echo_image():
 
 @app.route("/echo-gif")
 def echo_gif():
-    gif_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "echo.gif")
+    gif_path = os.path.join(config.BASE_DIR, "echo.gif")
     if os.path.exists(gif_path):
         with open(gif_path, "rb") as f:
             data = f.read()
@@ -523,7 +479,7 @@ def face_image_svg():
 def known_key(label):
     """Find a current or forgotten key. Text that cannot be a key was never saved."""
     try:
-        return echo_memory.lookup(label)
+        return config.echo_memory.lookup(label)
     except MemoryInput:
         return None
 
@@ -557,16 +513,16 @@ def memory_reply(message):
         key, sep, value = rest.partition("=")
         if not sep:
             raise MemoryInput(f"Use {command} key = value.")
-        row = echo_memory.change(command[1:], key, value)
+        row = config.echo_memory.change(command[1:], key, value)
         return f"Saved {row['label']} = {row['value']} (revision {row['revision']})."
     if command == "/forget":
-        row = echo_memory.change("forget", rest)
+        row = config.echo_memory.change("forget", rest)
         return f"Forgot {row['label']}."
     if command == "/recall":
-        row = echo_memory.recall(rest)
+        row = config.echo_memory.recall(rest)
         return f"{row['label']} = {row['value']}" if row else f"No confirmed memory for {rest}."
     if command == "/memories":
-        entries = echo_memory.entries()
+        entries = config.echo_memory.entries()
         return "\n".join(f"{r['label']} = {r['value']}" for r in entries) or "No confirmed memories yet."
     if command.startswith("/"):
         raise MemoryInput("Use /remember, /correct, /recall, /forget or /memories.")
@@ -619,8 +575,8 @@ def memory_page():
 def manage_memory():
     if request.method == "GET":
         if "history" in request.args:
-            return jsonify(changes=echo_memory.history(request.args["history"]))
-        return jsonify(facts=echo_memory.entries(), suggestions=echo_memory.proposals())
+            return jsonify(changes=config.echo_memory.history(request.args["history"]))
+        return jsonify(facts=config.echo_memory.entries(), suggestions=config.echo_memory.proposals())
     body = json_object()
     candidate = body.get("proposal_id")
     if candidate is not None and (type(candidate) is not int or candidate < 1):
@@ -628,12 +584,12 @@ def manage_memory():
     if body.get("action") == "dismiss":
         if candidate is None:
             raise MemoryInput("Select a suggestion.")
-        echo_memory.dismiss(candidate)
+        config.echo_memory.dismiss(candidate)
         return jsonify(ok=True)
     action = body.get("action")
     if not isinstance(action, str):
         raise MemoryInput("Specify a memory action.")
-    row = echo_memory.change(action, body.get("key"), body.get("value"), body.get("revision"), candidate)
+    row = config.echo_memory.change(action, body.get("key"), body.get("value"), body.get("revision"), candidate)
     return jsonify(ok=True, fact=row)
 
 
@@ -644,23 +600,23 @@ def chat():
     raw = data.get("message")
     if not isinstance(session_id, str) or not 1 <= len(session_id) <= 200:
         raise MemoryInput("Invalid session.")
-    if not isinstance(raw, str) or not 0 < len(raw.strip()) <= MAX_MESSAGE_LENGTH:
-        raise MemoryInput(f"Enter a message of up to {MAX_MESSAGE_LENGTH} characters.")
+    if not isinstance(raw, str) or not 0 < len(raw.strip()) <= config.MAX_MESSAGE_LENGTH:
+        raise MemoryInput(f"Enter a message of up to {config.MAX_MESSAGE_LENGTH} characters.")
     message = raw.strip()
     local = memory_reply(message)
     if local is not None:
-        session = get_or_create_session(session_id, echo_memory.generation())
+        session = get_or_create_session(session_id, config.echo_memory.generation())
         with sessions_lock:
             notice = take_context_notice(session)
-        return jsonify(reply=local, local=True, memory_status=echo_memory.get_public_status(),
+        return jsonify(reply=local, local=True, memory_status=config.echo_memory.get_public_status(),
                        dream_status=echo_dreams.get_public_status(), **notice)
     api_key = data.get("api_key")
-    if not validate_api_key(api_key):
+    if not provider.validate_api_key(api_key):
         raise MemoryInput("Enter a Groq key for chat. Local memory commands work without one.")
     if not check_rate_limit(request.remote_addr or "unknown"):
         return jsonify(error="Please wait a moment before sending another chat message."), 429
 
-    epoch, facts = echo_memory.snapshot(message)
+    epoch, facts = config.echo_memory.snapshot(message)
     session = get_or_create_session(session_id, epoch)
     with sessions_lock:
         history = list(session["history"])
@@ -676,8 +632,8 @@ def chat():
     api_messages.append({"role": "user", "content": message})
 
     try:
-        response = groq_client(api_key).chat.completions.create(
-            model=GROQ_MODEL, messages=api_messages, temperature=0.82, max_completion_tokens=1800)
+        response = provider.groq_client(api_key).chat.completions.create(
+            model=config.GROQ_MODEL, messages=api_messages, temperature=0.82, max_completion_tokens=1800)
         reply = (response.choices[0].message.content or "").strip()
     except Exception as exc:
         app.logger.warning("Chat provider unavailable (%s)", type(exc).__name__)
@@ -686,7 +642,7 @@ def chat():
         return jsonify(error="Groq returned an empty reply. Try again.")
     unsupported = find_unsupported_claims(api_key, reply, user_messages, epoch)
     with sessions_lock:
-        if sessions.get(session_id) is not session or session["turn"] != turn or echo_memory.generation() != epoch:
+        if sessions.get(session_id) is not session or session["turn"] != turn or config.echo_memory.generation() != epoch:
             raise MemoryConflict("The conversation or memory changed. Please send your question again.")
         session["history"].extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
         session["history"] = session["history"][-24:]
@@ -696,11 +652,11 @@ def chat():
         cognition = session["cognition"] = build_visible_cognition(session, message)
         history_snapshot = list(session["history"])
         notice = take_context_notice(session)
-    echo_memory.visit()
+    config.echo_memory.visit()
     schedule_background_cognition(api_key, history_snapshot, epoch)
     return jsonify(reply=reply, supplied_keys=[fact["key"] for fact in facts],
                    unsupported_claims=unsupported, cognition=cognition,
-                   memory_status=echo_memory.get_public_status(), dream_status=echo_dreams.get_public_status(), **notice)
+                   memory_status=config.echo_memory.get_public_status(), dream_status=echo_dreams.get_public_status(), **notice)
 
 
 @app.route("/reset", methods=["POST"])
@@ -733,13 +689,13 @@ def cognition():
     session_id = data.get("session_id")
     if not session_id:
         return jsonify({"error": "invalid request"}), 400
-    session = get_or_create_session(session_id, echo_memory.generation())
+    session = get_or_create_session(session_id, config.echo_memory.generation())
     return jsonify(session.get("cognition") or build_visible_cognition(session, ""))
 
 
 @app.route("/welcome", methods=["GET"])
 def welcome():
-    state = echo_memory.get_public_status()
+    state = config.echo_memory.get_public_status()
     greeting = "Echo is ready."
     if state["last_seen"]:
         try:
@@ -757,14 +713,14 @@ def welcome():
 @app.route("/memory-status", methods=["GET"])
 def memory_status():
     return jsonify({
-        "memory_status": echo_memory.get_public_status(),
+        "memory_status": config.echo_memory.get_public_status(),
         "dream_status": echo_dreams.get_public_status(),
     })
 
 @app.route("/clear-local-memory", methods=["POST"])
 def clear_local_memory():
     json_object()
-    echo_memory.clear()
+    config.echo_memory.clear()
     with sessions_lock:
         # Drop the text but keep the entries, so open chats can be told that their context was reset.
         for session in sessions.values():
@@ -775,10 +731,10 @@ def clear_local_memory():
     return jsonify({
         "ok": True,
         "message": "Echo's local memory and dream notes were cleared.",
-        "memory_status": echo_memory.get_public_status(),
+        "memory_status": config.echo_memory.get_public_status(),
         "dream_status": echo_dreams.get_public_status(),
     })
 
 if __name__ == "__main__":
     print("ECHO running at http://localhost:5000")
-    app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)
+    app.run(host="127.0.0.1", port=config.PORT, debug=False, threaded=True)
