@@ -1,5 +1,11 @@
 # Echo release notes
 
+## [Unreleased]
+
+- The code is split into modules in `echo_app/`, and `echo.py` is now a small starter. Start Echo with `python echo.py` as before. Behaviour, dependencies and the database are unchanged.
+- Settings such as `PORT` moved from `echo.py` to `echo_app/config.py`.
+- The source ZIP includes `echo_app/` with its subfolders.
+
 ## v0.4.0 · Notes about unsupported memories
 
 - When a reply claims a memory that neither your confirmed facts nor your messages in this chat support, a note under it says “Not found in confirmed memories or recent messages”. The reply is never blocked or changed.
