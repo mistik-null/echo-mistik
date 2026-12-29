@@ -264,6 +264,25 @@ class EchoMemoryRoutes(unittest.TestCase):
                            neutral["emotional_momentum"]["concern"])
         self.assertEqual(estimate("Fix it.")["mode"], "practical repair")
 
+    def test_only_loopback_host_names_are_served(self):
+        for host in ("127.0.0.1", "127.0.0.1:5000", "localhost", "LOCALHOST:8123"):
+            with self.subTest(host=host):
+                self.assertEqual(self.client.get("/api/memory", headers={"Host": host}).status_code, 200)
+        for host in ("evil.example", "evil.example:5000", "localhost.evil.example", "127.0.0.1.evil.example:5000",
+                     "localhost@evil.example", "0.0.0.0:5000", "192.168.1.5:5000", "localhost:x", ""):
+            with self.subTest(host=host):
+                self.assertEqual(self.client.get("/api/memory", headers={"Host": host}).status_code, 403)
+        change = {"action": "remember", "key": "editor", "value": "Vim"}
+        self.assertEqual(self.client.post("/api/memory", json=change, headers={"Host": "evil.example"}).status_code, 403)
+        self.assertEqual(self.store.entries(), [])
+
+    def test_reset_rejects_json_that_is_not_an_object(self):
+        for body in ("[]", '"text"', "1", "null", "true", "{"):
+            with self.subTest(body=body):
+                response = self.client.post("/reset", data=body, content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.json)
+
 
 if __name__ == "__main__":
     unittest.main()

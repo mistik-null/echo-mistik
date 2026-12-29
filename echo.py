@@ -411,6 +411,14 @@ def validate_api_key(key):
 app = Flask(__name__)
 
 
+@app.before_request
+def require_local_host():
+    # A website can point its own domain at 127.0.0.1 (DNS rebinding). Its Host header gives it away.
+    if not re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", request.headers.get("Host", ""),
+                        flags=re.IGNORECASE):
+        return jsonify(error="Open Echo at http://127.0.0.1 or http://localhost."), 403
+
+
 @app.after_request
 def keep_local_responses_private(response):
     response.headers["Cache-Control"] = "no-store"
@@ -651,6 +659,8 @@ def reset():
         data = request.get_json(force=True)
     except:
         return jsonify({"error": "invalid json"}), 400
+    if not isinstance(data, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
     session_id = data.get("session_id")
     if session_id:
         reset_session(session_id)
