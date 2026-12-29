@@ -4,6 +4,9 @@ import concurrent.futures
 import importlib
 import json
 import os
+import re
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -28,7 +31,7 @@ def answer(text):
     return out
 
 
-class EchoMemoryRoutes(unittest.TestCase):
+class RouteFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -52,6 +55,8 @@ class EchoMemoryRoutes(unittest.TestCase):
         return self.client.post("/chat",json={"message":text, "session_id":session,
                                               "api_key":"gsk_"+"x"*30 if paid else ""})
 
+
+class EchoMemoryRoutes(RouteFixture):
     def test_browser_pages_and_local_commands_need_no_key(self):
         self.assertIn(b'Manage memories',self.client.get("/").data)
         self.assertIn(b'Confirmed memories',self.client.get("/memory").data)
@@ -283,6 +288,13 @@ class EchoMemoryRoutes(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("error", response.json)
 
+    def test_cognition_rejects_json_that_is_not_an_object(self):
+        for body in ("[]", '"text"', "1", "null", "true", "{"):
+            with self.subTest(body=body):
+                response = self.client.post("/cognition", data=body, content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.json)
+
     def test_chat_command_that_resets_context_says_so_once(self):
         self.assertNotIn("context_notice", self.chat("/remember editor = Vim").json)
         self.assertNotIn("context_notice", self.chat("Hello", paid=True).json)
@@ -312,6 +324,225 @@ class EchoMemoryRoutes(unittest.TestCase):
 
     def test_page_shows_the_context_notice(self):
         self.assertIn("appendMsg('system', data.context_notice)", self.client.get("/").get_data(as_text=True))
+
+
+CLAIM = "You told me your sister Olia paints."
+NOTE = "Not found in confirmed memories or recent messages: "
+
+
+class MemoryClaimNotes(RouteFixture):
+    """Replies that claim a memory are checked. The chat model and the judge are both simulated."""
+
+    def setUp(self):
+        super().setUp()
+        self.reply = "Ordinary model reply."
+        self.verdict = '{"supported": false, "reason": "no basis"}'
+        self.judged = []
+        self.create.side_effect = self.respond
+        # Without its own handler the app logger only propagates, so assertLogs() on the root sees every record.
+        self.enter_patch(patch.object(echo.app.logger, "handlers", []))
+
+    def respond(self, **kwargs):
+        prompt = kwargs["messages"][0]["content"]
+        if not prompt.startswith("You are a fact-checker"):
+            return answer(self.reply)
+        self.judged.append(kwargs)
+        if isinstance(self.verdict, Exception):
+            raise self.verdict
+        return answer(self.verdict)
+
+    def ask(self, text="Hello", reply=CLAIM):
+        self.reply = reply
+        response = self.chat(text, paid=True)
+        self.assertEqual((response.status_code, response.json.get("reply")), (200, reply))
+        return response.json["unsupported_claims"]
+
+    def prompt(self, index=-1):
+        return self.judged[index]["messages"][0]["content"]
+
+    def test_unsupported_claim_is_returned_beside_the_unchanged_reply(self):
+        reply = "Good morning. " + CLAIM + " Shall we begin?"
+        self.assertEqual(self.ask(reply=reply), [CLAIM])
+        self.assertEqual(len(self.judged), 1)
+        self.assertEqual(self.judged[0]["model"], echo.GROQ_MODEL)
+
+    def test_ordinary_reply_makes_no_extra_call(self):
+        self.assertEqual(self.ask(reply="A queue is first in, first out."), [])
+        self.provider.assert_called_once()
+        self.create.assert_called_once()
+
+    def test_local_reply_has_no_claim_field(self):
+        self.assertNotIn("unsupported_claims", self.chat("/remember editor = Vim").json)
+
+    def test_claim_matching_a_confirmed_fact_makes_no_extra_call(self):
+        self.chat("/remember sister = Olia")
+        self.assertEqual(self.ask(), [])
+        self.assertEqual(self.judged, [])
+
+    def test_local_check_reads_every_fact_beyond_the_twelve_supplied(self):
+        self.chat("/remember sister = Olia")
+        for i in range(20):
+            self.chat(f"/remember convention {i:02} = value {i:02}")
+        self.assertEqual(self.ask("Good morning"), [])
+        supplied = json.dumps(self.create.call_args.kwargs["messages"])
+        self.assertNotIn("sister", supplied)
+        self.assertEqual(self.judged, [])
+
+    def test_claim_matching_the_current_message_makes_no_extra_call(self):
+        self.assertEqual(self.ask("My sister Olia sings."), [])
+        self.assertEqual(self.judged, [])
+
+    def test_claim_the_judge_supports_creates_no_note(self):
+        self.verdict = '{"supported": true, "reason": "same meaning"}'
+        self.assertEqual(self.ask("My sibling makes art."), [])
+        self.assertEqual(len(self.judged), 1)
+
+    def test_echo_replies_are_never_evidence(self):
+        self.ask(reply="Your sister Olia paints.")
+        self.assertEqual(self.ask("Go on"), [CLAIM])
+        evidence = self.prompt().split("THE CLAIM TO CHECK:")[0]
+        self.assertIn("- Go on", evidence)
+        self.assertNotIn("Olia", evidence)
+
+    def test_judge_failure_returns_the_reply_without_a_note(self):
+        for verdict in (RuntimeError("offline"), "not json", "", '{"supported": "no"}'):
+            with self.subTest(verdict=verdict):
+                self.judged.clear()
+                self.verdict = verdict
+                with self.assertLogs(echo.app.logger, level="WARNING"):
+                    self.assertEqual(self.ask(), [])
+                self.assertEqual(len(self.judged), 2)
+
+    def test_any_exception_in_the_check_returns_the_reply(self):
+        for name in ("audit_reply", "judge_claim_detailed"):
+            with self.subTest(name=name), patch.object(echo, name, side_effect=ValueError("PrivateText")):
+                with self.assertLogs(level="DEBUG") as logs:
+                    self.assertEqual(self.ask(), [])
+                self.assertNotIn("PrivateText", "\n".join(logs.output))
+
+    def test_message_text_and_facts_are_never_logged(self):
+        self.chat("/remember hobby = PrivateFact")
+        self.verdict = RuntimeError("provider echoed PrivateError")
+        with self.assertLogs(level="DEBUG") as logs:
+            self.assertEqual(self.ask("PrivateMessage", "You told me about PrivateClaim."), [])
+        self.assertNotIn("Private", "\n".join(logs.output))
+
+    def test_at_most_two_claims_are_judged(self):
+        claims = ["You told me your sister Olia paints.", "You mentioned a holiday in Norway.",
+                  "You said your brother repairs clocks."]
+        self.assertEqual(self.ask(reply=" ".join(claims)), claims[:2])
+        self.assertEqual(len(self.judged), 2)
+
+    def test_judge_receives_only_facts_ranked_for_the_claim(self):
+        self.chat("/remember relative = Olia")
+        for i in range(20):
+            self.chat(f"/remember convention {i:02} = value {i:02}")
+        self.ask("Good morning")
+        facts = self.prompt().split("STORED MEMORY:\n")[1].split("\n\n")[0].splitlines()
+        self.assertEqual(len(facts), 12)
+        self.assertEqual(facts[0], "- relative = Olia")
+
+    def test_local_check_reads_messages_dropped_from_the_model_history(self):
+        self.ask("My sister Olia sings.", reply="Lovely.")
+        for i in range(14):
+            self.ask(f"Filler {i}", reply="Noted.")
+        self.assertEqual(self.ask(), [])
+        self.assertNotIn("Olia", json.dumps(self.create.call_args.kwargs["messages"]))
+        self.assertEqual(self.judged, [])
+
+    def test_judge_receives_every_message_when_there_are_more_than_six(self):
+        sent = ["My sibling makes art."] + [f"Filler {i}" for i in range(14)]
+        for text in sent:
+            self.ask(text, reply="Noted.")
+        self.ask("Current question")
+        messages = self.prompt().split("RECENT USER MESSAGES:\n")[1].split("\n\nTHE CLAIM")[0]
+        self.assertEqual(messages.splitlines(), ["- " + text for text in sent + ["Current question"]])
+
+    def test_earlier_messages_stop_being_evidence_after_a_reset(self):
+        def reset():
+            self.client.post("/reset", json={"session_id": "test"})
+        def clear():
+            self.client.post("/clear-local-memory", json={})
+        def change():
+            self.chat("/remember editor = Vim")
+        for discard in (reset, clear, change):
+            with self.subTest(discard=discard.__name__):
+                self.ask("My sister Olia sings.", reply="Lovely.")
+                discard()
+                self.assertEqual(self.ask(), [CLAIM])
+                self.assertNotIn("sings", self.prompt())
+
+    def test_judge_uses_the_users_key_a_short_timeout_and_no_client_retries(self):
+        self.ask()
+        self.provider.assert_called_with("gsk_" + "x"*30, timeout=echo.CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
+        self.assertLessEqual(echo.CLAIM_CHECK_TIMEOUT_SECONDS, 10)
+
+    def test_html_in_a_claim_is_returned_verbatim(self):
+        claim = "You told me <img src=x onerror=alert(1)> is your sister."
+        self.assertEqual(self.ask(reply=claim), [claim])
+
+    def test_memory_changed_while_the_judge_runs_discards_the_reply(self):
+        self.chat("/remember hobby = OldHobby")
+        self.reply = CLAIM + " You mentioned a holiday in Norway."
+        started, resume = threading.Event(), threading.Event()
+        def slow_judge(**kwargs):
+            result = self.respond(**kwargs)
+            if self.judged:
+                started.set()
+                if not resume.wait(6):
+                    raise RuntimeError("test timed out")
+            return result
+        self.create.side_effect = slow_judge
+        def ask():
+            return echo.app.test_client().post("/chat", json={"session_id": "same", "message": "Hello",
+                                                              "api_key": "gsk_" + "x"*30})
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            future = pool.submit(ask)
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertEqual(self.chat("/correct hobby = NewHobby").status_code, 200)
+            finally:
+                resume.set()
+            response = future.result(timeout=5)
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("reply", response.json)
+        # The reply is already stale, so the second claim is not sent.
+        self.assertEqual(len(self.judged), 1)
+        self.worker.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_page_shows_the_note_as_plain_text(self):
+        page = self.client.get("/").get_data(as_text=True)
+        functions = "".join(re.search(rf"  function {name}\(.*?\n  }}\n", page, re.S).group(0)
+                            for name in ("escapeHtml", "appendMsg"))
+        claim = "You told me <img src=x onerror=alert(1)> is your sister."
+        script = """
+            const element = () => ({children: [], appendChild(c) { this.children.push(c); }});
+            const chat = element();
+            const document = {getElementById: () => chat, createElement: element};
+            %s
+            appendMsg('echo', 'Hi', [], [%s]);
+            appendMsg('echo', 'Hi', [], []);
+            console.log(JSON.stringify(chat.children.map(m => m.children)));
+        """ % (functions, json.dumps(claim))
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        flagged, plain = json.loads(result.stdout)
+        self.assertEqual([n["textContent"] for n in flagged], [NOTE + claim])
+        self.assertNotIn("innerHTML", flagged[0])
+        self.assertEqual(plain, [])
+
+    def test_page_passes_claims_to_the_note_and_does_not_accuse(self):
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn("appendMsg('echo', data.reply, data.supplied_keys, data.unsupported_claims)", page)
+        self.assertIn("note.textContent = '" + NOTE + "'", page)
+        self.assertNotRegex(page, r"(?i)\b(lie|lied|lying|fabricat\w*|hallucinat\w*)\b")
+
+
+class GroqClientOptions(unittest.TestCase):
+    def test_options_reach_the_client(self):
+        client = echo.groq_client("gsk_" + "x"*30, timeout=5, max_retries=0)
+        self.addCleanup(client.close)
+        self.assertEqual((client.timeout, client.max_retries), (5, 0))
 
 
 if __name__ == "__main__":

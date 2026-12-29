@@ -1,9 +1,9 @@
 # Echo · a public companion from the Mistik project
 
 [![Code license: Apache 2.0](https://img.shields.io/badge/code-Apache%202.0-17665c)](LICENSE)
-[![Release notes](https://img.shields.io/badge/release-v0.3.0-574282)](CHANGELOG.md)
+[![Release notes](https://img.shields.io/badge/release-v0.4.0-574282)](CHANGELOG.md)
 
-Echo is a small Python web app for chatting with a companion that remembers information between sessions. In version 0.3.0, **Mnema Light** stores the facts you confirm in a local SQLite database. You can ask Echo what it remembers, correct an answer and forget a fact from the same chat. Groq handles ordinary conversation.
+Echo is a small Python web app for chatting with a companion that remembers information between sessions. In version 0.4.0, **Mnema Light** stores the facts you confirm in a local SQLite database. You can ask Echo what it remembers, correct an answer and forget a fact from the same chat. Groq handles ordinary conversation.
 
 <p align="center"><img src="assets/echo.jpg" width="270" alt="Echo companion portrait"></p>
 
@@ -61,6 +61,23 @@ Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory comman
 - The dream journal remains available to read. Dreams, unreviewed suggestions and old summaries are excluded from factual recall.
 - General model replies can still make mistakes. **/recall** gives the authoritative result for a named key.
 
+## Notes about unsupported memories
+
+When Echo writes something like “You told me your sister paints”, the app looks for support in all your confirmed facts and in the messages you sent in this chat. If nothing supports the sentence, a small note appears under the reply: “Not found in confirmed memories or recent messages: …”. The reply itself is never blocked or changed. The note means only that no support was found. The sentence may still be true.
+
+The check uses two functions from [Mistikguard](https://github.com/mistik-null/mistikguard). Mnema Light remains the only memory.
+
+- **First step, local.** Phrases such as “you told me” or “I remember your” are compared with your facts and messages by shared words. Replies without an unmatched claim cost nothing extra.
+- **Second step, Groq.** Up to 2 unmatched sentences per reply are judged with your key and the chat model. This is up to 2 extra checks, and each may retry once, so up to 4 extra requests. They count toward your Groq limits. The reply appears only after the checks finish. Each request has a 6-second timeout, so a flagged reply usually takes a little longer and can take around 24 seconds longer when Groq is not responding.
+
+Limits
+
+- Only sentences with a memory phrase are checked. “Your sister’s name is Olia” without one is not detected. The phrases are English only.
+- The local step can accept a wrong claim that shares two words with a fact or message.
+- The judge is a language model and can be wrong in both directions. If it fails, the reply appears normally and nothing in the chat says that the check did not run.
+- A third or later unmatched claim in the same reply is not checked.
+- Echo’s own replies are not evidence, so a note can appear for something only Echo said earlier. Messages from before a chat reset or a memory change are not evidence either.
+
 ## Data and upgrades
 
 Echo is a single-user local app bound to the loopback interface. It answers only requests addressed to **127.0.0.1** or **localhost**, on any port, which stops other websites from reaching it through DNS rebinding. The memory database is **echo_mnema_light.sqlite3**. On a fresh Linux installation the default folder is **~/.local/share/echo-mistik** or **$XDG_DATA_HOME/echo-mistik**. On macOS it is **~/Library/Application Support/echo-mistik**. On Windows it is **%LOCALAPPDATA%\echo-mistik**. An existing portable installation with its database or v0.2 JSON files beside **echo.py** continues to use that folder. Each **ECHO_DATA_DIR** is an independent store.
@@ -73,7 +90,7 @@ Use the same folder for subsequent runs. On the first launch against a folder, t
 
 Individual edits and forget operations affect the live store. Original JSON files, earlier transcripts, backups and any data already sent to Groq may still contain previous values. The **Clear local memory** button explicitly clears the active store and removes old Echo JSON files in that selected data folder. Use a copy when testing.
 
-SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and up to 12 confirmed facts. This is more than in the original 0.3.0 release, which sent only facts that matched the message. A saved allergy or name, for example, now goes to Groq even when you ask about something else. Do not confirm facts that you do not want to send. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
+SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and up to 12 confirmed facts. This is more than in the original 0.3.0 release, which sent only facts that matched the message. A saved allergy or name, for example, now goes to Groq even when you ask about something else. When a reply contains an unmatched memory claim, Groq also receives up to 2 of its sentences, each with all your messages since the chat’s context last started and up to 12 confirmed facts. Do not confirm facts that you do not want to send. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
 
 ## Verification and source
 
@@ -81,15 +98,15 @@ With the dependencies installed, run the following in the extracted folder
 
     python -m unittest discover -v
 
-The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents, local request checks and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
+The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents, memory claim notes, local request checks and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
 
-The builder creates `dist/Echo_Mnema_Light_0.3.0.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
+The builder creates `dist/Echo_Mnema_Light_0.4.0.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
 
 ## Echo and Mistik
 
-Echo is a smaller public implementation of ideas from Mistik. Mnema Light was written independently for this app. The private Mistik desktop application has its own memory, profile isolation, avatar and recovery workflows. Echo stores its own history locally.
+Echo is a smaller public implementation of ideas from Mistik. Mnema Light is a small version of my Mnema memory project, made for this app. The private Mistik desktop application has its own memory, profile isolation, avatar and recovery workflows. Echo stores its own history locally.
 
 - [Companion architecture essay](https://github.com/mistik-null/echo-mistik/blob/main/docs/Companion_AI_Architecture_Essay.pdf)
 - [Mistik architecture report](https://github.com/mistik-null/echo-mistik/blob/main/docs/Mistik_Architecture_Report_v2.pdf)
 - [Earlier design notes and comparison](https://github.com/mistik-null/echo-mistik/blob/5b98505aca505a8684270ea63ce46c0f436c7032/README.md)
-- [Mistikguard, a separate project for checking claims against evidence](https://github.com/obscuraknight/mistikguard)
+- [Mistikguard, a separate project for checking claims against evidence](https://github.com/mistik-null/mistikguard)
