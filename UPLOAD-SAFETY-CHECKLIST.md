@@ -17,6 +17,7 @@ Before making this repository public on GitHub:
 3. Confirm local generated memory files are not committed:
    - `echo_long_memory.json`
    - `echo_dreams.json`
+   - `echo_mnema_light.sqlite3` and any SQLite journal or WAL files
 
 4. Confirm private Mistik code is not included.
 

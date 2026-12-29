@@ -1,5 +1,14 @@
 # Echo release notes
 
+## v0.3.0 · Mnema Light
+
+- Confirm, recall, correct and forget named facts in chat or the memory dashboard. These operations work offline.
+- SQLite transactions persist one current value per key, with revision checks, change history and revocation.
+- Old JSON facts become suggestions for review. The old summary and the dream journal stay outside factual recall.
+- The model receives relevant current facts. A memory change invalidates earlier conversation context and outstanding results.
+- Groq chat defaults to openai/gpt-oss-120b. Set ECHO_GROQ_MODEL to use a different compatible model.
+- The source ZIP includes the application, memory dashboard, README, change log, tests and builder. Local notes, keys, images and reports are excluded.
+
 ## v0.2.0 · Code licensing and source distribution
 
 - Echo software is now available under Apache 2.0, including commercial use under its terms.

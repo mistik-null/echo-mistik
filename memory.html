@@ -1,0 +1,166 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mnema Light · Echo</title>
+  <style>
+    :root { color-scheme:dark; --bg:#110c1a; --surface:#1c1527; --border:#493857; --text:#f2ecf6; --muted:#bcaac9; --accent:#dfb7ff; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,sans-serif }
+    main { max-width:860px; padding:24px clamp(16px,5vw,56px) 60px; margin:auto }
+    nav { margin-bottom:28px } a { color:var(--accent) }
+    h1 { margin:0; font-size:clamp(2rem,6vw,3rem); line-height:1.12 }
+    h2 { font-size:1.15rem; margin:0 0 12px } p { margin:8px 0 0 }
+    .note, small { color:var(--muted) } small { display:block; font-size:.8rem }
+    section { margin-top:28px }
+    form { padding:18px; border:1px solid var(--border); background:var(--surface); border-radius:12px }
+    .fields { display:grid; grid-template-columns:minmax(135px,1fr) 2fr; gap:12px }
+    label { display:grid; gap:5px; font-size:.88rem }
+    input { font:inherit; width:100%; min-width:0; padding:9px 10px; background:var(--bg); border:1px solid var(--border); border-radius:6px; color:var(--text) }
+    input:read-only { color:var(--muted) } :focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+    form .actions { margin-top:14px } button { cursor:pointer; padding:7px 12px; font:inherit; font-size:.875rem; border:1px solid var(--border); border-radius:6px; color:var(--text); background:var(--surface) }
+    button:hover { border-color:var(--accent) } button:disabled { opacity:.55 } button.primary { background:var(--accent); color:#24152f; border-color:var(--accent); font-weight:650 }
+    .entry { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding:14px 0; border-top:1px solid var(--border) }
+    .entry > div:first-child { min-width:0; overflow-wrap:anywhere } .entry p { margin:2px 0 5px }
+    #status { min-height:1.5em; color:#d5c3e4 } #status[data-error="true"] { color:#ffb5af }
+    [hidden] { display:none !important } @media(max-width:580px){ .fields { grid-template-columns:1fr } .entry { display:grid; gap:8px } }
+  </style>
+</head>
+<body>
+<main>
+  <nav><a href="/">← Echo chat</a></nav>
+  <h1>Mnema Light</h1>
+  <p class="note">You choose what Echo remembers. Each key has one current value.</p>
+  <section aria-labelledby="editor-heading">
+    <form id="form">
+      <h2 id="editor-heading">Remember a fact</h2>
+      <div class="fields">
+        <label>Key<input id="key" maxlength="80" placeholder="editor" required></label>
+        <label>Value<input id="value" maxlength="500" placeholder="Vim" required></label>
+      </div>
+      <div class="actions">
+        <button class="primary" id="save">Remember</button>
+        <button type="button" id="cancel" hidden>Cancel</button>
+      </div>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+  <section aria-labelledby="facts-heading">
+    <h2 id="facts-heading">Confirmed memories</h2>
+    <div id="facts"></div>
+  </section>
+  <section aria-labelledby="review-heading">
+    <h2 id="review-heading">Suggestions to review</h2>
+    <p class="note">Confirm a suggestion to make it available in chat. You can edit its key and value first.</p>
+    <div id="suggestions"></div>
+  </section>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const form = byId('form'), keyInput = byId('key'), valueInput = byId('value');
+  let action = 'remember', currentRevision = null, proposalId = null, busy = false;
+
+  function status(text, error = false) {
+    const node = byId('status');
+    node.textContent = text;
+    node.dataset.error = String(error);
+  }
+  async function api(body) {
+    const options = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
+    const res = await fetch('/api/memory', options);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'The operation failed.');
+    return data;
+  }
+  function editor(mode = 'remember', row = null) {
+    action = mode === 'edit' ? 'correct' : 'remember';
+    currentRevision = mode === 'edit' ? row.revision : null;
+    proposalId = mode === 'review' ? row.id : null;
+    keyInput.readOnly = mode === 'edit';
+    keyInput.value = row ? row.label : '';
+    valueInput.value = row ? row.value : '';
+    byId('editor-heading').textContent = {remember:'Remember a fact', edit:'Correct a fact', review:'Review a suggestion'}[mode];
+    byId('save').textContent = {remember:'Remember', edit:'Save correction', review:'Confirm'}[mode];
+    byId('cancel').hidden = !row;
+    if (row) {
+      form.scrollIntoView({block:'center'});
+      (keyInput.readOnly || keyInput.value ? valueInput : keyInput).focus();
+    }
+  }
+  function button(label, fn) {
+    const node = document.createElement('button');
+    node.type = 'button'; node.textContent = label;
+    node.addEventListener('click', fn);
+    return node;
+  }
+  function list(target, rows, pending) {
+    const root = byId(target);
+    root.replaceChildren();
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'note';
+      empty.textContent = pending ? 'No suggestions waiting.' : 'No confirmed memories yet.';
+      root.append(empty);
+      return;
+    }
+    for (const row of rows) {
+      const entry = document.createElement('article'), body = document.createElement('div');
+      const name = document.createElement('strong'), value = document.createElement('p'), meta = document.createElement('small');
+      name.textContent = row.label || 'Imported note';
+      value.textContent = row.value;
+      meta.textContent = pending ? row.source : row.source + ' · revision ' + row.revision;
+      body.append(name, value, meta);
+      const actions = document.createElement('div');
+      actions.className = 'actions'; entry.className = 'entry';
+      actions.append(button(pending ? 'Review' : 'Edit', () => { if (!busy) { status(''); editor(pending ? 'review' : 'edit', row); } }));
+      if (!pending) {
+        const trail = document.createElement('small');
+        body.append(trail);
+        actions.append(button('History', async () => {
+          try {
+            const response = await fetch('/api/memory?history=' + encodeURIComponent(row.label));
+            if (!response.ok) throw new Error('Could not read the change history.');
+            const data = await response.json();
+            trail.textContent = data.changes.map(c => 'r' + c.revision + ' ' + c.action + ' (' + c.source + ')').join(' → ');
+          } catch (error) { status(error.message, true); }
+        }));
+      }
+      actions.append(button(pending ? 'Dismiss' : 'Forget', async () => {
+        if (busy) return;
+        if (!pending && !confirm('Forget the confirmed memory "' + row.label + '"?')) return;
+        await change(pending ? {action:'dismiss', proposal_id:row.id} : {action:'forget', key:row.label, revision:row.revision},
+                     pending ? 'Suggestion dismissed.' : 'Memory forgotten.');
+      }));
+      entry.append(body, actions); root.append(entry);
+    }
+  }
+  async function refresh() {
+    const data = await api();
+    list('facts', data.facts, false); list('suggestions', data.suggestions, true);
+  }
+  async function change(body, receipt) {
+    if (busy) return;
+    busy = true; byId('save').disabled = true;
+    try {
+      await api(body);
+      editor(); status(receipt);
+      await refresh();
+    } catch (error) {
+      status(error.message, true);
+      try { await refresh(); } catch (_) { /* Keep the original error visible. */ }
+    } finally { busy = false; byId('save').disabled = false; }
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    change({action, key:keyInput.value, value:valueInput.value, revision:currentRevision, proposal_id:proposalId},
+           action === 'correct' ? 'Correction saved.' : 'Memory confirmed.');
+  });
+  byId('cancel').addEventListener('click', () => { if (!busy) { editor(); status(''); } });
+  window.addEventListener('focus', () => refresh().catch(error => status(error.message,true)));
+  refresh().catch(error => status(error.message,true));
+</script>
+</body>
+</html>

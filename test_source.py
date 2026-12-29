@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 
-from build_source import build
+from build_source import FILES, NAME, build
 
 
 class SourceArchive(unittest.TestCase):
@@ -12,17 +12,18 @@ class SourceArchive(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        for name in ("LICENSE", "NOTICE", "requirements.txt", "echo.py"):
+        for name in FILES:
             (root / name).write_text("# synthetic")
         return root
 
     def test_exact_inventory(self):
         root = self.fixture()
-        for name in ("echo.jpg", "echo.gif", "echo_long_memory.json", "echo_dreams.json", ".env"):
+        for name in ("echo.jpg", "echo.gif", "echo_long_memory.json", "echo_dreams.json", "echo_mnema_light.sqlite3", "echo_mnema_light.sqlite3-journal", ".env"):
             (root / name).write_text("excluded")
         with zipfile.ZipFile(build(root)) as z:
-            self.assertEqual(z.namelist(), ["echo-0.2.0-source/" + n for n in
-                             ("LICENSE", "NOTICE", "echo.py", "requirements.txt")])
+            expected = ("LICENSE", "NOTICE", "COMMERCIAL-LICENSING.md", "LICENSE-MEDIA.txt", "README.md", "CHANGELOG.md", "requirements.txt", "echo.py", "mnema_light.py",
+                            "memory.html", "build_source.py", "test_source.py", "test_mnema_light.py", "test_echo_memory.py")
+            self.assertEqual(z.namelist(), [NAME + "/" + name for name in expected])
             self.assertIsNone(z.testzip())
 
     def test_identical_contents_across_directories(self):
