@@ -23,9 +23,10 @@ def setUpModule():
     tmp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(tmp.cleanup)
     with patch.dict(os.environ, {"ECHO_DATA_DIR":tmp.name}):
-        global config, echo, provider
+        global config, echo, keyword_estimate, provider
         echo = importlib.import_module("echo")
         config = importlib.import_module("echo_app.config")
+        keyword_estimate = importlib.import_module("echo_app.estimate")
         provider = importlib.import_module("echo_app.provider")
 
 
@@ -264,7 +265,7 @@ class EchoMemoryRoutes(RouteFixture):
 
     def test_keyword_estimate_matches_whole_words_only(self):
         def estimate(text):
-            result = echo.build_visible_cognition({"history": []}, text)
+            result = keyword_estimate.build_visible_cognition({"history": []}, text)
             return {k: result[k] for k in ("mode", "emotional_momentum", "narrative_threads")}
         neutral = estimate("")
         self.assertEqual(neutral["narrative_threads"], [])

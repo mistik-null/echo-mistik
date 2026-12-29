@@ -24,7 +24,7 @@ class SourceArchive(unittest.TestCase):
             (root / name).write_text("excluded")
         with zipfile.ZipFile(build(root)) as z:
             expected = ("LICENSE", "NOTICE", "COMMERCIAL-LICENSING.md", "LICENSE-MEDIA.txt", "README.md", "CHANGELOG.md", "requirements.txt", "echo.py", "mnema_light.py",
-                            "echo_app/__init__.py", "echo_app/config.py", "echo_app/provider.py", "echo_app/web/chat.html", "echo_app/web/chat.css", "echo_app/web/chat.js",
+                            "echo_app/__init__.py", "echo_app/config.py", "echo_app/provider.py", "echo_app/prompts.py", "echo_app/estimate.py", "echo_app/web/chat.html", "echo_app/web/chat.css", "echo_app/web/chat.js",
                             "echo_app/web/memory.html", "echo_app/web/face.svg", "build_source.py", "test_source.py", "test_mnema_light.py", "test_echo_memory.py")
             self.assertEqual(z.namelist(), [NAME + "/" + name for name in expected])
             self.assertIsNone(z.testzip())
