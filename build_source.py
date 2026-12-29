@@ -5,7 +5,7 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-NAME = "Echo_Mnema_Light_0.3.0"
+NAME = "Echo_Mnema_Light_0.4.0"
 FILES = (
     "LICENSE", "NOTICE", "COMMERCIAL-LICENSING.md", "LICENSE-MEDIA.txt", "README.md", "CHANGELOG.md", "requirements.txt", "echo.py", "mnema_light.py",
     "memory.html", "build_source.py", "test_source.py", "test_mnema_light.py", "test_echo_memory.py",

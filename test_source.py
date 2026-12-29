@@ -26,6 +26,16 @@ class SourceArchive(unittest.TestCase):
             self.assertEqual(z.namelist(), [NAME + "/" + name for name in expected])
             self.assertIsNone(z.testzip())
 
+    def test_version_is_the_same_everywhere(self):
+        self.assertEqual(NAME, "Echo_Mnema_Light_0.4.0")
+        here = Path(__file__).parent
+        for name, text in (("echo.py", "Echo v0.4.0 "), ("README.md", "release-v0.4.0-"),
+                           ("README.md", "In version 0.4.0,"), ("README.md", NAME + ".zip"),
+                           ("CHANGELOG.md", "## v0.4.0 ")):
+            with self.subTest(name=name, text=text):
+                self.assertIn(text, (here / name).read_text(encoding="utf-8"))
+        self.assertNotIn("## Unreleased", (here / "CHANGELOG.md").read_text(encoding="utf-8"))
+
     def test_identical_contents_across_directories(self):
         self.assertEqual(build(self.fixture()).read_bytes(), build(self.fixture()).read_bytes())
 

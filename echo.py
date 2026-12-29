@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Anonimos Web
 """
-Echo v0.3.0 — local companion with Mnema Light
+Echo v0.4.0 — local companion with Mnema Light
 """
 
 from flask import Flask, request, jsonify, Response
 import time
 import json
+import logging
 import re
 import threading
 import os
@@ -16,7 +17,12 @@ import sys
 from html import escape
 from pathlib import Path
 from datetime import datetime, timedelta
+from mistikguard.audit_judge import SUPPORTED, UNSUPPORTED, judge_claim_detailed
+from mistikguard.memory_audit import audit_reply
 from mnema_light import MnemaLight, MemoryInput, MemoryConflict, MemoryMissing
+
+# Mistikguard logs claims at debug level and raw provider errors as warnings. Both can contain chat text.
+logging.getLogger("mistikguard").disabled = True
 
 # ── CONFIG ─────────────────────────────────────────────
 MAX_MESSAGE_LENGTH = 2000
@@ -50,6 +56,9 @@ DATA_DIR = memory_directory()
 BACKGROUND_COGNITION_MIN_MESSAGES = 6
 MEMORY_EXTRACTION_COOLDOWN_SECONDS = 300
 DREAM_COOLDOWN_SECONDS = 3600
+MAX_CLAIM_CHECKS = 2
+CLAIM_CHECK_TIMEOUT_SECONDS = 6
+JUDGE_MESSAGE_LIMIT = 6  # Mistikguard's judge reads only this many recent messages.
 
 ECHO_FOUNDATION = """You are Echo — the simplified public echo of Mistik.
 
@@ -131,9 +140,44 @@ last_background_cognition = 0.0
 echo_memory = MnemaLight(DATA_DIR)
 
 
-def groq_client(api_key):
+def groq_client(api_key, **options):
     from openai import OpenAI
-    return OpenAI(api_key=api_key, base_url=GROQ_BASE_URL)
+    return OpenAI(api_key=api_key, base_url=GROQ_BASE_URL, **options)
+
+
+def combine_older_messages(messages):
+    """Fit every message into the entries the judge reads, by joining the oldest into one."""
+    extra = len(messages) - JUDGE_MESSAGE_LIMIT
+    if extra <= 0:
+        return messages
+    return ["\n- ".join(messages[:extra + 1])] + messages[extra + 1:]
+
+
+def find_unsupported_claims(api_key, reply, user_messages, epoch):
+    """Return sentences in the reply that claim a memory the judge found no support for.
+    The check is advisory: any failure yields no claims, and errors are logged by type only.
+    """
+    unsupported = []
+    try:
+        facts = [f"{row['label']} = {row['value']}" for row in echo_memory.entries()]
+        flagged = audit_reply(reply, facts, user_messages)[:MAX_CLAIM_CHECKS]
+        if not flagged:
+            return []
+        client = groq_client(api_key, timeout=CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
+        for claim in flagged:
+            current, relevant = echo_memory.snapshot(claim["sentence"])
+            if current != epoch:
+                break  # The caller discards this reply, so do not send anything more.
+            result = judge_claim_detailed(client, GROQ_MODEL, claim["sentence"],
+                                          [f"{fact['key']} = {fact['value']}" for fact in relevant],
+                                          combine_older_messages(user_messages))
+            if result.status == UNSUPPORTED:
+                unsupported.append(claim["sentence"])
+            elif result.status != SUPPORTED:
+                app.logger.warning("Memory claim check gave no verdict")
+    except Exception as exc:
+        app.logger.warning("Memory claim check failed (%s)", type(exc).__name__)
+    return unsupported
 
 
 def suggest_memories(client, history, epoch):
@@ -392,7 +436,8 @@ def get_or_create_session(session_id, epoch):
             if session is None or session["cleared"]:
                 echo_memory.visit(new_session=True)
             lost_context = bool(session and (session["history"] or session["context_reset"]))
-            session = {"history": [], "epoch": epoch, "turn": 0, "context_reset": lost_context, "cleared": False,
+            session = {"history": [], "user_messages": [], "epoch": epoch, "turn": 0,
+                       "context_reset": lost_context, "cleared": False,
                        "cognition": build_visible_cognition({"history": []}, "")}
             sessions[session_id] = session
         session["last_activity"] = now
@@ -404,6 +449,7 @@ def reset_session(session_id):
         session = sessions.get(session_id)
         if session:
             session["history"] = []
+            session["user_messages"] = []
             session["context_reset"] = False
             session["turn"] += 1
             session["cognition"] = build_visible_cognition(session, "")
@@ -633,6 +679,7 @@ def chat():
     session = get_or_create_session(session_id, epoch)
     with sessions_lock:
         history = list(session["history"])
+        user_messages = session["user_messages"] + [message]
         turn = session["turn"]
     api_messages = [{"role": "system", "content": ECHO_FOUNDATION},
                     {"role": "system", "content": build_conscience_context()},
@@ -652,11 +699,13 @@ def chat():
         return jsonify(error="Groq could not complete the request. Check the key, model and connection."), 502
     if not reply:
         return jsonify(error="Groq returned an empty reply. Try again.")
+    unsupported = find_unsupported_claims(api_key, reply, user_messages, epoch)
     with sessions_lock:
         if sessions.get(session_id) is not session or session["turn"] != turn or echo_memory.generation() != epoch:
             raise MemoryConflict("The conversation or memory changed. Please send your question again.")
         session["history"].extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
         session["history"] = session["history"][-24:]
+        session["user_messages"] = user_messages  # Untrimmed: older messages remain evidence for claim checks.
         session["turn"] += 1
         session["last_activity"] = datetime.now()
         cognition = session["cognition"] = build_visible_cognition(session, message)
@@ -664,7 +713,8 @@ def chat():
         notice = take_context_notice(session)
     echo_memory.visit()
     schedule_background_cognition(api_key, history_snapshot, epoch)
-    return jsonify(reply=reply, supplied_keys=[fact["key"] for fact in facts], cognition=cognition,
+    return jsonify(reply=reply, supplied_keys=[fact["key"] for fact in facts],
+                   unsupported_claims=unsupported, cognition=cognition,
                    memory_status=echo_memory.get_public_status(), dream_status=echo_dreams.get_public_status(), **notice)
 
 
@@ -693,6 +743,8 @@ def cognition():
         data = request.get_json(force=True)
     except Exception:
         return jsonify({"error": "invalid json"}), 400
+    if not isinstance(data, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
     session_id = data.get("session_id")
     if not session_id:
         return jsonify({"error": "invalid request"}), 400
@@ -733,6 +785,7 @@ def clear_local_memory():
         for session in sessions.values():
             session["context_reset"] = session["context_reset"] or bool(session["history"])
             session["history"] = []
+            session["user_messages"] = []
             session["cleared"] = True
     return jsonify({
         "ok": True,
@@ -1192,6 +1245,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <ul>
           <li>Your latest message.</li>
           <li>Recent conversation and up to 12 confirmed local facts, even when they do not match your message.</li>
+          <li>When a reply seems to claim an unsupported memory: up to 2 of its sentences for checking, each with your messages in this chat and up to 12 confirmed facts.</li>
           <li>Echo's system instructions that define her tone and behavior.</li>
         </ul>
         <p class="guide-mini">
@@ -1248,7 +1302,7 @@ HTML_PAGE = """<!DOCTYPE html>
     return String(text || '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
   }
 
-  function appendMsg(role, text, suppliedKeys) {
+  function appendMsg(role, text, suppliedKeys, unsupportedClaims) {
     const chat = document.getElementById('chat');
     const div = document.createElement('div');
     div.className = `msg msg-${role}`;
@@ -1260,6 +1314,12 @@ HTML_PAGE = """<!DOCTYPE html>
       const note = document.createElement('div');
       note.className = 'msg-facts';
       note.textContent = 'Facts available for this reply: ' + suppliedKeys.join(', ');
+      div.appendChild(note);
+    }
+    if (unsupportedClaims && unsupportedClaims.length) {
+      const note = document.createElement('div');
+      note.className = 'msg-facts';
+      note.textContent = 'Not found in confirmed memories or recent messages: ' + unsupportedClaims.join(' ');
       div.appendChild(note);
     }
     chat.appendChild(div);
@@ -1427,7 +1487,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
       if (data.reply) {
         if (data.context_notice) appendMsg('system', data.context_notice);
-        appendMsg('echo', data.reply, data.supplied_keys);
+        appendMsg('echo', data.reply, data.supplied_keys, data.unsupported_claims);
         setMemoryPanel(data.memory_status || {}, data.dream_status || {});
         await speakEcho(data.reply, () => setFace('static'));
       } else {
