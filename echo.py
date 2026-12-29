@@ -487,6 +487,14 @@ def face_image_svg():
 </svg>'''
     return Response(svg, mimetype="image/svg+xml")
 
+def known_key(label):
+    """Find a current or forgotten key. Text that cannot be a key was never saved."""
+    try:
+        return echo_memory.lookup(label)
+    except MemoryInput:
+        return None
+
+
 def memory_reply(message):
     """Handle explicit local operations and exact-key questions without an API call."""
     command, _, rest = message.partition(" ")
@@ -496,13 +504,19 @@ def memory_reply(message):
     natural = message.strip().removesuffix(".").removesuffix("?")
     if not command.startswith("/"):
         for pattern, operation in (
-            (r"remember (?:that )?(?:my|our|the) (.+?) (?:is|are) (.+)", "/remember"),
-            (r"(?:correct|update|change) (?:my|our|the) (.+?) to (.+)", "/correct"),
-            (r"forget (?:my|our|the) (.+)", "/forget"),
-            (r"(?:do you remember|what do you remember about) (?:my|our|the) (.+)", "/recall"),
+            (r"remember (?:that )?my (.+?) (?:is|are) (.+)", "/remember"),
+            (r"(?:correct|update|change) my (.+?) to (.+)", "/correct"),
+            (r"forget my (.+)", "/forget"),
+            (r"(?:do you remember|what do you remember about) my (.+)", "/recall"),
         ):
             match = re.fullmatch(pattern, natural, flags=re.IGNORECASE)
             if match:
+                if operation != "/remember":
+                    known = known_key(match.group(1))
+                    if known is None:
+                        return None  # An ordinary sentence, not a request about a saved key.
+                    if known["value"] is None:
+                        return f"No confirmed memory for {known['label']}."
                 command = operation
                 rest = " = ".join(match.groups())
                 break
@@ -523,10 +537,10 @@ def memory_reply(message):
         return "\n".join(f"{r['label']} = {r['value']}" for r in entries) or "No confirmed memories yet."
     if command.startswith("/"):
         raise MemoryInput("Use /remember, /correct, /recall, /forget or /memories.")
-    question = re.fullmatch(r"(?:what is|what are|what's)\s+(?:(?:my|our|the)\s+)?(.+)", message.rstrip("?").strip(),
+    question = re.fullmatch(r"(?:what is|what are|what's)\s+my\s+(.+)", message.rstrip("?").strip(),
                             flags=re.IGNORECASE)
-    if question and len(question.group(1)) <= 80:
-        row = echo_memory.lookup(question.group(1))
+    if question:
+        row = known_key(question.group(1))
         if row:
             if row["value"] is None:
                 return f"No confirmed memory for {row['label']}."

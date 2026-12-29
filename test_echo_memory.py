@@ -166,6 +166,50 @@ class EchoMemoryRoutes(unittest.TestCase):
         self.assertNotIn("reply",response.json)
         self.assertEqual(self.store.entries(),[])
 
+    def test_ordinary_sentences_reach_the_model_and_save_nothing(self):
+        for text in ("Change the subject to cooking", "Forget the last question",
+                     "Remember that the reason my sister is upset is money",
+                     "Remember our meeting is tomorrow", "Update our plan to something simpler",
+                     "What do you remember about the war?"):
+            with self.subTest(text=text):
+                response = self.chat(text, paid=True)
+                self.assertEqual((response.status_code, response.json.get("reply")), (200, "Ordinary model reply."))
+        self.assertEqual(self.store.entries(), [])
+        self.assertEqual(self.store.generation(), 0)
+
+    def test_only_my_questions_are_answered_from_the_store(self):
+        self.chat("/remember editor = Vim")
+        self.assertEqual(self.chat("What is my editor?", paid=True).json["reply"], "editor = Vim")
+        self.provider.assert_not_called()
+        for text in ("What is the editor?", "What is our editor?", "What is editor?"):
+            with self.subTest(text=text):
+                self.assertEqual(self.chat(text, paid=True).json["reply"], "Ordinary model reply.")
+
+    def test_natural_commands_for_a_key_that_never_existed_reach_the_model(self):
+        for text in ("Change my mind to yes", "Forget my last message", "Do you remember my birthday?",
+                     "What do you remember about my trip?", "Forget my " + "long " * 30 + "story"):
+            with self.subTest(text=text):
+                response = self.chat(text, paid=True)
+                self.assertEqual((response.status_code, response.json.get("reply")), (200, "Ordinary model reply."))
+        self.assertEqual(self.store.generation(), 0)
+
+    def test_natural_commands_for_a_forgotten_key_answer_locally(self):
+        self.chat("/remember editor = Vim")
+        self.chat("/forget editor")
+        for text in ("Change my editor to Kate", "Forget my editor", "Do you remember my editor?", "What is my editor?"):
+            with self.subTest(text=text):
+                response = self.chat(text, paid=True)
+                self.assertEqual((response.status_code, response.json.get("reply")),
+                                 (200, "No confirmed memory for editor."))
+        self.assertEqual(self.store.entries(), [])
+        self.provider.assert_not_called()
+
+    def test_slash_commands_for_an_unknown_key_stay_local(self):
+        self.assertEqual(self.chat("/recall unknown", paid=True).json["reply"], "No confirmed memory for unknown.")
+        for text in ("/correct unknown = x", "/forget unknown"):
+            self.assertEqual(self.chat(text, paid=True).status_code, 404)
+        self.provider.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
