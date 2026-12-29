@@ -1,10 +1,10 @@
-# Echo licensing from v0.2.0
+# Echo and Mnema Light licensing
 
 ## Software
 
 Copyright 2026 Anonimos Web
 
-The Echo software, including `echo.py` and its embedded UI and SVG fallback, the dependency list, build scripts, tests and accompanying plain-text guides, is licensed under the [Apache License, Version 2.0](LICENSE). You may use it commercially under those terms. A separate commercial agreement is unnecessary for that software. Retain the license, applicable notices and change notices as required by the license.
+The Echo software, including `echo.py` and its embedded UI and SVG fallback, the Mnema Light SQLite implementation (`mnema_light.py`), its dashboard (`memory.html`), the dependency list, build scripts, tests and accompanying plain-text guides, is licensed under the [Apache License, Version 2.0](LICENSE). You may use it commercially under those terms. A separate commercial agreement is unnecessary for that software. Retain the license, applicable notices and change notices as required by the license.
 
 ## Separate media and reports
 
@@ -12,4 +12,4 @@ The Echo software, including `echo.py` and its embedded UI and SVG fallback, the
 
 ## Boundaries
 
-Dependencies and external services have their own terms. Apache 2.0 does not grant general permission to use project trademarks. The private Mistik application and its data are outside this distribution. Prior release archives retain their original notices. This change starts with Echo v0.2.0.
+Dependencies and external services have their own terms. Apache 2.0 does not grant general permission to use project trademarks. The private Mistik application and its data are outside this distribution. Prior release archives retain their original notices. The Apache license applies to Echo software starting with v0.2.0 and to Mnema Light starting with v0.3.0.

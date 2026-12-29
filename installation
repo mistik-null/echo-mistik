@@ -14,10 +14,10 @@ http://127.0.0.1:5000
 
 Echo requires:
 
-- Python 3
+- Python 3.9 or later
 - `pip`
 - the dependencies listed in `requirements.txt`
-- a Groq API key, pasted into the app interface
+- a Groq API key for ordinary chat; local memory operations work without one
 
 A virtual environment is recommended so Echo’s packages stay isolated from the rest of your system.
 
@@ -51,14 +51,14 @@ Code → Download ZIP
 ```
 
 3. Extract the ZIP file.
-4. Open the extracted `echo-mistik` folder.
+4. Open the extracted folder containing `echo.py`.
 
 ### Option B — clone with Git
 
 Install Git for Windows from the official Git website, then open **PowerShell** and run:
 
 ```powershell
-git clone https://github.com/obscuraknight/echo-mistik.git
+git clone https://github.com/mistik-null/echo-mistik.git
 cd echo-mistik
 ```
 
@@ -68,7 +68,7 @@ cd echo-mistik
 
 If you downloaded the ZIP:
 
-1. Open the extracted `echo-mistik` folder.
+1. Open the extracted folder containing `echo.py`.
 2. Click the folder address bar.
 3. Type:
 
@@ -254,7 +254,7 @@ sudo pacman -S python python-pip git
 ### Option A — clone with Git
 
 ```bash
-git clone https://github.com/obscuraknight/echo-mistik.git
+git clone https://github.com/mistik-null/echo-mistik.git
 cd echo-mistik
 ```
 
@@ -410,7 +410,7 @@ git --version
 ### Option A — clone with Git
 
 ```bash
-git clone https://github.com/obscuraknight/echo-mistik.git
+git clone https://github.com/mistik-null/echo-mistik.git
 cd echo-mistik
 ```
 
@@ -540,14 +540,7 @@ This means:
 
 ## Local memory files
 
-Echo creates local files for its memory and reflective dream notes:
-
-```text
-echo_long_memory.json
-echo_dreams.json
-```
-
-These are generated on the user’s own computer and are not meant to be uploaded to GitHub.
+Mnema Light stores confirmed facts, suggestions and the dream journal in `echo_mnema_light.sqlite3`. Set `ECHO_DATA_DIR` to choose the data folder. On an upgrade, old JSON facts enter the review queue. See the data and upgrades section of the [README](README.md) for default locations and migration steps.
 
 ---
 

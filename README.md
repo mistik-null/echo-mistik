@@ -1,71 +1,91 @@
 # Echo · a public companion from the Mistik project
 
 [![Code license: Apache 2.0](https://img.shields.io/badge/code-Apache%202.0-17665c)](LICENSE)
-[![Release notes](https://img.shields.io/badge/release-v0.2.0-574282)](CHANGELOG.md)
+[![Release notes](https://img.shields.io/badge/release-v0.3.0-574282)](CHANGELOG.md)
 
-Echo is a small Python web app for exploring how a conversational companion remembers information between sessions. Chat in your browser, inspect the memory indicators, and clear the local records when you want to start again.
+Echo is a small Python web app for chatting with a companion that remembers information between sessions. In version 0.3.0, **Mnema Light** stores the facts you confirm in a local SQLite database. You can ask Echo what it remembers, correct an answer and forget a fact from the same chat. Groq handles ordinary conversation.
 
 <p align="center"><img src="assets/echo.jpg" width="270" alt="Echo companion portrait"></p>
 
-**Code and media have different licenses.** Starting with v0.2.0, you can reuse Echo’s code commercially under [Apache 2.0](LICENSE). The separate artwork, animations and PDFs retain their [previous noncommercial terms](LICENSE-MEDIA.txt). See [what you can reuse](COMMERCIAL-LICENSING.md).
+## License
 
-## Try Echo
+The [Apache License 2.0](LICENSE) covers Echo and Mnema Light, including the SQLite implementation in `mnema_light.py`, the memory dashboard and their tests. The [NOTICE](NOTICE) credits the original project.
 
-You need Python 3, a writable project folder and a [Groq API key](https://console.groq.com/keys) for chat.
+The original portraits, GIF, files in `assets/` and PDF reports in the repository retain their [PolyForm Noncommercial license](LICENSE-MEDIA.txt). The code-only ZIP uses Echo’s built-in SVG portrait. See the [licensing guide](COMMERCIAL-LICENSING.md) for the scope of each license.
 
-```sh
-git clone https://github.com/obscuraknight/echo-mistik.git
-cd echo-mistik
-```
+## Run Echo
 
-On Linux or macOS:
+Use Python 3.9 or later. Clone Echo or extract its source ZIP, then open a terminal in the project folder.
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python echo.py
-```
+    git clone https://github.com/mistik-null/echo-mistik.git
+    cd echo-mistik
 
-On Windows in PowerShell:
+On Linux Mint or macOS run
 
-```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe echo.py
-```
+    python3 -m venv .venv
+    .venv/bin/python -m pip install -r requirements.txt
+    .venv/bin/python echo.py
 
-Open [127.0.0.1:5000](http://127.0.0.1:5000) and enter your key in the interface. Check the [installation guide](installation) for troubleshooting. Model availability and quotas depend on your Groq account.
+On Windows run
 
-## A five-minute memory experiment
+    py -m venv .venv
+    .venv\Scripts\python -m pip install -r requirements.txt
+    .venv\Scripts\python echo.py
 
-1. Give Echo a fictional preference, such as “My imaginary café is called Lantern.”
-2. Have a few more exchanges. Echo can extract information in the background. Extraction is selective and may take time.
-3. Restart the app in the same folder and ask for the café’s name. Compare the answer with the information actually saved.
-4. Use the clear-memory control to remove the local records. Close any active conversations before starting another test.
+Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory command directly into chat. Memory controls work without a Groq key. Ordinary conversation uses the key you enter in the browser. The default Groq model is **openai/gpt-oss-120b**. You can set **ECHO_GROQ_MODEL** to a compatible chat model before starting Echo.
 
-A fluent answer alone cannot establish that the system remembered a fact. The [Mistikguard library](https://github.com/obscuraknight/mistikguard) explores how to check claims against evidence in a separate project.
+[Installation and troubleshooting](https://github.com/mistik-null/echo-mistik/blob/main/installation) · [Get a Groq key](https://console.groq.com/keys)
 
-## What stays on your computer
+## Try a correction
 
-| Component | Behavior |
-| --- | --- |
-| Web interface | Flask listens on the loopback address. Keep it private to your computer. |
-| Long-term memory | Echo writes selected facts to `echo_long_memory.json` beside the app. |
-| Reflective notes | Echo writes generated notes to `echo_dreams.json` in the same folder. |
-| Inference | Groq processes chat and background requests remotely. Those requests can include conversation history and saved context. |
+1. Type **/remember editor = Vim**.
+2. Type **/correct editor = Kate**.
+3. Restart Echo and type **/recall editor**. The result is **editor = Kate**.
+4. Type **/forget editor** and ask again. Echo reports that it has no confirmed memory for that key.
 
-Treat this as a single-user prototype. People using the same installation can share the same files. Keep keys, logs and memory files out of commits, screenshots and bug reports. Clearing local records cannot retract requests already sent to a provider.
+**/memories** lists all current entries. Echo also understands explicit phrases such as “Remember that my editor is Vim”, “Update my editor to Kate”, “What is my editor?” and “Forget my editor”. Use the same key for the same topic. Different keys can represent different meanings. The store does not try to reconcile arbitrary paraphrases automatically.
+
+## How decisions work
+
+- **Remember** creates a key. Saving the same value again is safe. A different value for an active key requires **Correct**.
+- A correction commits one replacement in SQLite. The dashboard checks the revision you edited, so a second open tab cannot silently overwrite a newer decision.
+- Forgetting clears the stored value and keeps a key tombstone. Explicitly remembering the key again restores it. A suggested fact cannot restore a forgotten key.
+- History records the action, source, time and preceding revision. It omits previous values.
+- Ordinary chat ranks all current keys by matching words and supplies up to 12 relevant entries to the model. A general memory recap uses the most recent entries. Exact key lookup reads the entire store and returns the saved value directly.
+- Groq can propose candidate memories from recent user messages. The review queue lets you name or edit each candidate and confirm or dismiss it. An explicit confirmation makes it eligible for chat. Dismissing a suggestion suppresses repeats of the same key and value.
+- Changing confirmed memory starts a fresh model context for existing chats. This prevents a corrected or forgotten value from returning through earlier turns. The existing browser transcript stays visible. Replies and background writes that are still running across a memory change are discarded when stale.
+- The dream journal remains available to read. Dreams, unreviewed suggestions and old summaries are excluded from factual recall.
+- General model replies can still make mistakes. **/recall** gives the authoritative result for a named key.
+
+## Data and upgrades
+
+Echo is a single-user local app bound to the loopback interface. The memory database is **echo_mnema_light.sqlite3**. On a fresh Linux installation the default folder is **~/.local/share/echo-mistik** or **$XDG_DATA_HOME/echo-mistik**. On macOS it is **~/Library/Application Support/echo-mistik**. On Windows it is **%LOCALAPPDATA%\echo-mistik**. An existing portable installation with its database or v0.2 JSON files beside **echo.py** continues to use that folder. Each **ECHO_DATA_DIR** is an independent store.
+
+To try the upgrade on your existing notes, stop old Echo and **copy** its **echo_long_memory.json** and **echo_dreams.json** into a separate data folder. Start the new version against that copy. For example, on Linux Mint, after creating the virtual environment above
+
+    ECHO_DATA_DIR="$HOME/echo-test-data" .venv/bin/python echo.py
+
+Use the same folder for subsequent runs. On the first launch against a folder, the importer brings the old facts and name into the review queue, preserves the session count and imports the dream journal for display. Give an imported fact a stable key before confirming it. The old rolling summary and history snippets stay in the original JSON only. A malformed source file stops migration without a partial import. Fix the file and restart.
+
+Individual edits and forget operations affect the live store. Original JSON files, earlier transcripts, backups and any data already sent to Groq may still contain previous values. The **Clear local memory** button explicitly clears the active store and removes old Echo JSON files in that selected data folder. Use a copy when testing.
+
+SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and selected confirmed facts. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
+
+## Verification and source
+
+With the dependencies installed, run the following in the extracted folder
+
+    python -m unittest discover -v
+
+The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
+
+The builder creates `dist/Echo_Mnema_Light_0.3.0.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
 
 ## Echo and Mistik
 
-Echo is a smaller public implementation of ideas from Mistik. The private Mistik desktop application has since developed its own storage, memory review, profile isolation, avatar and recovery workflows. Those systems are outside this repository. Echo has no access to Mistik’s private history.
+Echo is a smaller public implementation of ideas from Mistik. Mnema Light was written independently for this app. The private Mistik desktop application has its own memory, profile isolation, avatar and recovery workflows. Echo stores its own history locally.
 
-- [Companion architecture essay](docs/Companion_AI_Architecture_Essay.pdf)
-- [Mistik architecture report](docs/Mistik_Architecture_Report_v2.pdf)
-- [Earlier design notes and comparison](https://github.com/obscuraknight/echo-mistik/blob/5b98505aca505a8684270ea63ce46c0f436c7032/README.md) · historical snapshot under earlier terms
-
-## Build a code-only distribution
-
-Run `python3 build_source.py` from the checkout, or `py build_source.py` on Windows. The standard-library builder creates `dist/echo-0.2.0-source.zip` from a fixed file list and verifies its contents. It excludes separate media, personal data and local settings. Echo uses its embedded SVG face without the optional images. GitHub’s automatic source archives include the full repository and have mixed licensing.
-
-Run `python3 -m unittest discover` for the offline packaging checks. No chat credentials are needed. For contributions, describe the observed behavior, include synthetic reproduction steps and review the [upload checklist](UPLOAD-SAFETY-CHECKLIST.md).
+- [Companion architecture essay](https://github.com/mistik-null/echo-mistik/blob/main/docs/Companion_AI_Architecture_Essay.pdf)
+- [Mistik architecture report](https://github.com/mistik-null/echo-mistik/blob/main/docs/Mistik_Architecture_Report_v2.pdf)
+- [Earlier design notes and comparison](https://github.com/mistik-null/echo-mistik/blob/5b98505aca505a8684270ea63ce46c0f436c7032/README.md)
+- [Mistikguard, a separate project for checking claims against evidence](https://github.com/obscuraknight/mistikguard)

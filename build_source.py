@@ -5,8 +5,11 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-NAME = "echo-0.2.0-source"
-FILES = ("LICENSE", "NOTICE", "echo.py", "requirements.txt")
+NAME = "Echo_Mnema_Light_0.3.0"
+FILES = (
+    "LICENSE", "NOTICE", "COMMERCIAL-LICENSING.md", "LICENSE-MEDIA.txt", "README.md", "CHANGELOG.md", "requirements.txt", "echo.py", "mnema_light.py",
+    "memory.html", "build_source.py", "test_source.py", "test_mnema_light.py", "test_echo_memory.py",
+)
 
 
 def build(root=ROOT):
@@ -16,8 +19,10 @@ def build(root=ROOT):
         path = root / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Expected regular file: {name}")
-        data[NAME + "/" + name] = path.read_bytes()
-    compile(data[NAME + "/echo.py"], "echo.py", "exec")
+        content = path.read_bytes()
+        if path.suffix == ".py":
+            compile(content, name, "exec")
+        data[NAME + "/" + name] = content
     folder = root / "dist"
     if folder.is_symlink():
         raise ValueError("Refusing linked output directory")
