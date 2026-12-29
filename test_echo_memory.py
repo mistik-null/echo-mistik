@@ -283,6 +283,36 @@ class EchoMemoryRoutes(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("error", response.json)
 
+    def test_chat_command_that_resets_context_says_so_once(self):
+        self.assertNotIn("context_notice", self.chat("/remember editor = Vim").json)
+        self.assertNotIn("context_notice", self.chat("Hello", paid=True).json)
+        response = self.chat("/correct editor = Kate").json
+        self.assertEqual(response["reply"], "Saved editor = Kate (revision 2).")
+        self.assertIn("fresh context", response["context_notice"])
+        # The new context is still empty, so a second change discards nothing.
+        self.assertNotIn("context_notice", self.chat("/remember font = mono").json)
+        self.assertNotIn("context_notice", self.chat("Hello again", paid=True).json)
+
+    def test_dashboard_change_is_announced_even_after_a_failed_reply(self):
+        self.chat("Hello", paid=True)
+        self.client.post("/api/memory", json={"action": "remember", "key": "editor", "value": "Vim"})
+        self.create.side_effect = RuntimeError("offline")
+        with self.assertLogs(echo.app.logger, level="WARNING"):
+            self.assertEqual(self.chat("Hello again", paid=True).status_code, 502)
+        self.create.side_effect = None
+        self.assertIn("context_notice", self.chat("Hello again", paid=True).json)
+        self.assertNotIn("context_notice", self.chat("And again", paid=True).json)
+
+    def test_clearing_memory_announces_the_reset_in_open_chats(self):
+        self.chat("Hello", paid=True, session="open")
+        self.client.post("/clear-local-memory", json={})
+        self.assertNotIn("context_notice", self.chat("Hello", paid=True, session="new").json)
+        self.assertIn("context_notice", self.chat("Hello", paid=True, session="open").json)
+        self.assertEqual(self.client.get("/memory-status").json["memory_status"]["sessions"], 2)
+
+    def test_page_shows_the_context_notice(self):
+        self.assertIn("appendMsg('system', data.context_notice)", self.client.get("/").get_data(as_text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

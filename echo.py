@@ -368,6 +368,16 @@ def build_visible_cognition(session, latest_message):
         "updated_at": datetime.now().strftime("%H:%M:%S"),
     }
 
+CONTEXT_NOTICE = ("Confirmed memory changed, so this chat continues with a fresh context. "
+                  "Earlier messages stay visible here but are no longer sent to the model.")
+
+
+def take_context_notice(session):
+    """Return the reset notice once, with the first successful reply after the reset."""
+    due, session["context_reset"] = session["context_reset"], False
+    return {"context_notice": CONTEXT_NOTICE} if due else {}
+
+
 def get_or_create_session(session_id, epoch):
     now = datetime.now()
     cutoff = now - timedelta(minutes=SESSION_TIMEOUT_MINUTES)
@@ -379,9 +389,10 @@ def get_or_create_session(session_id, epoch):
         if session and session["epoch"] > epoch:
             raise MemoryConflict("Memory changed. Please send your question again.")
         if session is None or session["epoch"] != epoch:
-            if session is None:
+            if session is None or session["cleared"]:
                 echo_memory.visit(new_session=True)
-            session = {"history": [], "epoch": epoch, "turn": 0,
+            lost_context = bool(session and (session["history"] or session["context_reset"]))
+            session = {"history": [], "epoch": epoch, "turn": 0, "context_reset": lost_context, "cleared": False,
                        "cognition": build_visible_cognition({"history": []}, "")}
             sessions[session_id] = session
         session["last_activity"] = now
@@ -393,6 +404,7 @@ def reset_session(session_id):
         session = sessions.get(session_id)
         if session:
             session["history"] = []
+            session["context_reset"] = False
             session["turn"] += 1
             session["cognition"] = build_visible_cognition(session, "")
             session["last_activity"] = datetime.now()
@@ -606,9 +618,11 @@ def chat():
     message = raw.strip()
     local = memory_reply(message)
     if local is not None:
-        get_or_create_session(session_id, echo_memory.generation())
+        session = get_or_create_session(session_id, echo_memory.generation())
+        with sessions_lock:
+            notice = take_context_notice(session)
         return jsonify(reply=local, local=True, memory_status=echo_memory.get_public_status(),
-                       dream_status=echo_dreams.get_public_status())
+                       dream_status=echo_dreams.get_public_status(), **notice)
     api_key = data.get("api_key")
     if not validate_api_key(api_key):
         raise MemoryInput("Enter a Groq key for chat. Local memory commands work without one.")
@@ -647,10 +661,11 @@ def chat():
         session["last_activity"] = datetime.now()
         cognition = session["cognition"] = build_visible_cognition(session, message)
         history_snapshot = list(session["history"])
+        notice = take_context_notice(session)
     echo_memory.visit()
     schedule_background_cognition(api_key, history_snapshot, epoch)
-    return jsonify(reply=reply, supplied_keys=[fact["key"] for fact in facts], cognition=cognition, memory_status=echo_memory.get_public_status(),
-                   dream_status=echo_dreams.get_public_status())
+    return jsonify(reply=reply, supplied_keys=[fact["key"] for fact in facts], cognition=cognition,
+                   memory_status=echo_memory.get_public_status(), dream_status=echo_dreams.get_public_status(), **notice)
 
 
 @app.route("/reset", methods=["POST"])
@@ -714,7 +729,11 @@ def clear_local_memory():
     json_object()
     echo_memory.clear()
     with sessions_lock:
-        sessions.clear()
+        # Drop the text but keep the entries, so open chats can be told that their context was reset.
+        for session in sessions.values():
+            session["context_reset"] = session["context_reset"] or bool(session["history"])
+            session["history"] = []
+            session["cleared"] = True
     return jsonify({
         "ok": True,
         "message": "Echo's local memory and dream notes were cleared.",
@@ -1407,6 +1426,7 @@ HTML_PAGE = """<!DOCTYPE html>
       }
 
       if (data.reply) {
+        if (data.context_notice) appendMsg('system', data.context_notice);
         appendMsg('echo', data.reply, data.supplied_keys);
         setMemoryPanel(data.memory_status || {}, data.dream_status || {});
         await speakEcho(data.reply, () => setFace('static'));
