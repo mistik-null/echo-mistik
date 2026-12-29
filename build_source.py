@@ -17,7 +17,8 @@ def build(root=ROOT):
     data = {}
     for name in FILES:
         path = root / name
-        if path.is_symlink() or not path.is_file():
+        folders = [root / parent for parent in Path(name).parents]
+        if any(p.is_symlink() for p in (path, *folders)) or not path.is_file():
             raise ValueError(f"Expected regular file: {name}")
         content = path.read_bytes()
         if path.suffix == ".py":
