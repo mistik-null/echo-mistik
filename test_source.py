@@ -2,17 +2,19 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from build_source import FILES, NAME, build
 
 
 class SourceArchive(unittest.TestCase):
-    def fixture(self):
+    def fixture(self, files=FILES):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        for name in FILES:
+        for name in files:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text("# synthetic")
         return root
 
@@ -22,7 +24,10 @@ class SourceArchive(unittest.TestCase):
             (root / name).write_text("excluded")
         with zipfile.ZipFile(build(root)) as z:
             expected = ("LICENSE", "NOTICE", "COMMERCIAL-LICENSING.md", "LICENSE-MEDIA.txt", "README.md", "CHANGELOG.md", "requirements.txt", "echo.py", "mnema_light.py",
-                            "memory.html", "build_source.py", "test_source.py", "test_mnema_light.py", "test_echo_memory.py")
+                            "echo_app/__init__.py", "echo_app/config.py", "echo_app/provider.py", "echo_app/prompts.py", "echo_app/estimate.py",
+                            "echo_app/sessions.py", "echo_app/commands.py", "echo_app/claims.py", "echo_app/background.py", "echo_app/routes.py",
+                            "echo_app/web/chat.html", "echo_app/web/chat.css", "echo_app/web/chat.js", "echo_app/web/memory.html", "echo_app/web/face.svg",
+                            "build_source.py", "test_source.py", "test_mnema_light.py", "test_echo_memory.py")
             self.assertEqual(z.namelist(), [NAME + "/" + name for name in expected])
             self.assertIsNone(z.testzip())
 
@@ -59,4 +64,19 @@ class SourceArchive(unittest.TestCase):
         except OSError:
             self.skipTest("System does not allow symlinks")
         with self.assertRaises(ValueError):
+            build(root)
+
+    def test_files_in_subfolders_keep_their_path(self):
+        files = ("a.py", "app/web/b.js")
+        with patch("build_source.FILES", files):
+            with zipfile.ZipFile(build(self.fixture(files))) as z:
+                self.assertEqual(z.namelist(), [NAME + "/a.py", NAME + "/app/web/b.js"])
+
+    def test_linked_subfolder_refused(self):
+        root, other = self.fixture(), self.fixture(("b.js",))
+        try:
+            (root / "app").symlink_to(other, target_is_directory=True)
+        except OSError:
+            self.skipTest("System does not allow symlinks")
+        with patch("build_source.FILES", ("app/b.js",)), self.assertRaises(ValueError):
             build(root)

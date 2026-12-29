@@ -92,6 +92,21 @@ Individual edits and forget operations affect the live store. Original JSON file
 
 SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and up to 12 confirmed facts. This is more than in the original 0.3.0 release, which sent only facts that matched the message. A saved allergy or name, for example, now goes to Groq even when you ask about something else. When a reply contains an unmatched memory claim, Groq also receives up to 2 of its sentences, each with all your messages since the chat’s context last started and up to 12 confirmed facts. Do not confirm facts that you do not want to send. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
 
+## Code structure
+
+`echo.py` only starts the app. The code is in `echo_app/`, and `mnema_light.py` holds the memory store.
+
+- `config.py`: settings, the data folder and the shared memory store. `BASE_DIR` is the folder of `echo.py`, so portable installs keep their database.
+- `prompts.py`: the system prompts and the messages sent with each chat request
+- `sessions.py`: chat sessions, context resets and the rate limit
+- `commands.py`: slash and natural-language memory commands
+- `claims.py`: the Mistikguard check
+- `background.py`: memory suggestions and the dream journal
+- `estimate.py`: the keyword estimate of mood and topic
+- `provider.py`: the Groq client
+- `routes.py`: the Flask app and its routes
+- `web/`: the chat page, the memory page and the SVG portrait. `routes.py` inserts `chat.css` and `chat.js` into `chat.html`.
+
 ## Verification and source
 
 With the dependencies installed, run the following in the extracted folder

@@ -365,7 +365,7 @@ sudo apt install python3-pip
 
 If another program is using port `5000`, Echo may fail to start.
 
-You can either close the other program or edit this line in `echo.py`:
+You can either close the other program or edit this line in `echo_app/config.py`:
 
 ```python
 PORT = 5000
