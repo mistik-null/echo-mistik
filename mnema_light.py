@@ -181,17 +181,14 @@ class MnemaLight:
         return row if row and row["value"] is not None else None
 
     def snapshot(self, question, limit=12):
-        """Read one consistent view. Rank all active keys before applying the prompt budget."""
+        """Read one consistent view: matching facts first, then the most recent, up to the limit."""
         words = tokens(question)
-        recap = bool(re.search(r"\b(remembered|recap|summary of me|what do you (?:know|remember)|list (?:my |the )?(?:facts|memories))\b",
-                               question, flags=re.IGNORECASE))
         with self.transaction() as db:
             epoch = self._epoch(db)
             ranked = []
             for row in db.execute("SELECT label,value,revision FROM facts WHERE value IS NOT NULL"):
                 score = 4 * len(words & tokens(row["label"])) + len(words & tokens(row["value"]))
-                if score or recap:
-                    ranked.append((score, row["revision"], row["label"], row["value"]))
+                ranked.append((score, row["revision"], row["label"], row["value"]))
         ranked.sort(reverse=True)
         return epoch, [{"key": label, "value": value} for _, _, label, value in ranked[:limit]]
 

@@ -166,6 +166,153 @@ class EchoMemoryRoutes(unittest.TestCase):
         self.assertNotIn("reply",response.json)
         self.assertEqual(self.store.entries(),[])
 
+    def test_ordinary_sentences_reach_the_model_and_save_nothing(self):
+        for text in ("Change the subject to cooking", "Forget the last question",
+                     "Remember that the reason my sister is upset is money",
+                     "Remember our meeting is tomorrow", "Update our plan to something simpler",
+                     "What do you remember about the war?"):
+            with self.subTest(text=text):
+                response = self.chat(text, paid=True)
+                self.assertEqual((response.status_code, response.json.get("reply")), (200, "Ordinary model reply."))
+        self.assertEqual(self.store.entries(), [])
+        self.assertEqual(self.store.generation(), 0)
+
+    def test_only_my_questions_are_answered_from_the_store(self):
+        self.chat("/remember editor = Vim")
+        self.assertEqual(self.chat("What is my editor?", paid=True).json["reply"], "editor = Vim")
+        self.provider.assert_not_called()
+        for text in ("What is the editor?", "What is our editor?", "What is editor?"):
+            with self.subTest(text=text):
+                self.assertEqual(self.chat(text, paid=True).json["reply"], "Ordinary model reply.")
+
+    def test_natural_commands_for_a_key_that_never_existed_reach_the_model(self):
+        for text in ("Change my mind to yes", "Forget my last message", "Do you remember my birthday?",
+                     "What do you remember about my trip?", "Forget my " + "long " * 30 + "story"):
+            with self.subTest(text=text):
+                response = self.chat(text, paid=True)
+                self.assertEqual((response.status_code, response.json.get("reply")), (200, "Ordinary model reply."))
+        self.assertEqual(self.store.generation(), 0)
+
+    def test_natural_commands_for_a_forgotten_key_answer_locally(self):
+        self.chat("/remember editor = Vim")
+        self.chat("/forget editor")
+        for text in ("Change my editor to Kate", "Forget my editor", "Do you remember my editor?", "What is my editor?"):
+            with self.subTest(text=text):
+                response = self.chat(text, paid=True)
+                self.assertEqual((response.status_code, response.json.get("reply")),
+                                 (200, "No confirmed memory for editor."))
+        self.assertEqual(self.store.entries(), [])
+        self.provider.assert_not_called()
+
+    def test_slash_commands_for_an_unknown_key_stay_local(self):
+        self.assertEqual(self.chat("/recall unknown", paid=True).json["reply"], "No confirmed memory for unknown.")
+        for text in ("/correct unknown = x", "/forget unknown"):
+            self.assertEqual(self.chat(text, paid=True).status_code, 404)
+        self.provider.assert_not_called()
+
+    def test_unmatched_questions_still_receive_saved_facts(self):
+        for pair in ("name = Ada", "allergy = peanuts", "job = nurse", "editor = Vim"):
+            self.chat("/remember " + pair)
+        for text in ("Suggest a snack for me", "Who am I?"):
+            with self.subTest(text=text):
+                self.assertEqual(self.chat(text, paid=True).status_code, 200)
+                sent = json.dumps(self.create.call_args.kwargs["messages"])
+                self.assertIn("peanuts", sent)
+                self.assertIn("Ada", sent)
+
+    def test_chat_reports_the_keys_supplied_to_the_model(self):
+        self.assertEqual(self.chat("Hello", paid=True).json["supplied_keys"], [])
+        self.chat("/remember name = Ada")
+        self.chat("/remember allergy = peanuts")
+        response = self.chat("Is my allergy serious?", paid=True).json
+        self.assertEqual(response["supplied_keys"], ["allergy", "name"])
+        self.assertNotIn("supplied_keys", self.chat("/recall name").json)
+
+    def test_page_calls_supplied_facts_available_and_never_used(self):
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Facts available for this reply: ", page)
+        self.assertIn("data.supplied_keys", page)
+        self.assertNotRegex(page, r"(?i)facts used|used facts|memories used")
+
+    def test_system_prompt_covers_supplied_and_missing_facts(self):
+        self.chat("Hello", paid=True)
+        prompt = self.create.call_args.kwargs["messages"][0]["content"]
+        self.assertIn("Use supplied confirmed facts when relevant.", prompt)
+        self.assertIn("neither supplied nor in this conversation, say there is no confirmed memory of it", prompt)
+        self.assertIn("Do not cite key names in replies.", prompt)
+
+    def test_panel_has_no_invented_progress_or_person_model(self):
+        cognition = self.chat("Please fix this code", paid=True).json["cognition"]
+        self.assertTrue({"pipeline", "inner_note", "person_model"}.isdisjoint(cognition))
+        page = self.client.get("/").get_data(as_text=True)
+        for text in ("pipeline", "innerNote", "inner_note", "personModel", "person_model", "person model",
+                     "thinkStage", "thinkingTimer", "startThinkingProgress", "LIVE THINKING", "background thinking"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, page)
+        self.assertIn("Simple keyword estimate", page)
+
+    def test_keyword_estimate_matches_whole_words_only(self):
+        def estimate(text):
+            result = echo.build_visible_cognition({"history": []}, text)
+            return {k: result[k] for k in ("mode", "emotional_momentum", "narrative_threads")}
+        neutral = estimate("")
+        self.assertEqual(neutral["narrative_threads"], [])
+        for text in ("I know", "Show the address", "My nomad profile", "Prefixes, decoded", "Echoes, invoices"):
+            with self.subTest(text=text):
+                self.assertEqual(estimate(text), neutral)
+        self.assertGreater(estimate("Do it now!")["emotional_momentum"]["concern"],
+                           neutral["emotional_momentum"]["concern"])
+        self.assertEqual(estimate("Fix it.")["mode"], "practical repair")
+
+    def test_only_loopback_host_names_are_served(self):
+        for host in ("127.0.0.1", "127.0.0.1:5000", "localhost", "LOCALHOST:8123"):
+            with self.subTest(host=host):
+                self.assertEqual(self.client.get("/api/memory", headers={"Host": host}).status_code, 200)
+        for host in ("evil.example", "evil.example:5000", "localhost.evil.example", "127.0.0.1.evil.example:5000",
+                     "localhost@evil.example", "0.0.0.0:5000", "192.168.1.5:5000", "localhost:x", ""):
+            with self.subTest(host=host):
+                self.assertEqual(self.client.get("/api/memory", headers={"Host": host}).status_code, 403)
+        change = {"action": "remember", "key": "editor", "value": "Vim"}
+        self.assertEqual(self.client.post("/api/memory", json=change, headers={"Host": "evil.example"}).status_code, 403)
+        self.assertEqual(self.store.entries(), [])
+
+    def test_reset_rejects_json_that_is_not_an_object(self):
+        for body in ("[]", '"text"', "1", "null", "true", "{"):
+            with self.subTest(body=body):
+                response = self.client.post("/reset", data=body, content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.json)
+
+    def test_chat_command_that_resets_context_says_so_once(self):
+        self.assertNotIn("context_notice", self.chat("/remember editor = Vim").json)
+        self.assertNotIn("context_notice", self.chat("Hello", paid=True).json)
+        response = self.chat("/correct editor = Kate").json
+        self.assertEqual(response["reply"], "Saved editor = Kate (revision 2).")
+        self.assertIn("fresh context", response["context_notice"])
+        # The new context is still empty, so a second change discards nothing.
+        self.assertNotIn("context_notice", self.chat("/remember font = mono").json)
+        self.assertNotIn("context_notice", self.chat("Hello again", paid=True).json)
+
+    def test_dashboard_change_is_announced_even_after_a_failed_reply(self):
+        self.chat("Hello", paid=True)
+        self.client.post("/api/memory", json={"action": "remember", "key": "editor", "value": "Vim"})
+        self.create.side_effect = RuntimeError("offline")
+        with self.assertLogs(echo.app.logger, level="WARNING"):
+            self.assertEqual(self.chat("Hello again", paid=True).status_code, 502)
+        self.create.side_effect = None
+        self.assertIn("context_notice", self.chat("Hello again", paid=True).json)
+        self.assertNotIn("context_notice", self.chat("And again", paid=True).json)
+
+    def test_clearing_memory_announces_the_reset_in_open_chats(self):
+        self.chat("Hello", paid=True, session="open")
+        self.client.post("/clear-local-memory", json={})
+        self.assertNotIn("context_notice", self.chat("Hello", paid=True, session="new").json)
+        self.assertIn("context_notice", self.chat("Hello", paid=True, session="open").json)
+        self.assertEqual(self.client.get("/memory-status").json["memory_status"]["sessions"], 2)
+
+    def test_page_shows_the_context_notice(self):
+        self.assertIn("appendMsg('system', data.context_notice)", self.client.get("/").get_data(as_text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

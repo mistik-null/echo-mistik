@@ -34,7 +34,25 @@ class LightMemoryTests(unittest.TestCase):
         for i in (1, 19, 24):
             _, rows = self.store.snapshot(f"Explain convention {i:02}.")
             self.assertEqual(rows[0]["key"], f"convention {i:02}")
-        self.assertEqual(self.store.snapshot("Berlin weather")[1], [])
+        _, unrelated = self.store.snapshot("Berlin weather")
+        self.assertEqual([r["key"] for r in unrelated], [f"convention {i:02}" for i in range(24,12,-1)])
+
+    def test_small_store_supplies_every_fact_with_relevant_ones_first(self):
+        for i in range(1, 13):
+            self.store.change("remember", f"convention {i:02}", f"value {i:02}")
+        self.store.change("remember", "forgotten", "gone")
+        self.store.change("forget", "forgotten")
+        _, rows = self.store.snapshot("Tell me about 03.")
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(rows[0]["key"], "convention 03")
+        self.assertEqual({r["key"] for r in rows}, {f"convention {i:02}" for i in range(1, 13)})
+
+    def test_large_store_fills_unused_slots_with_recent_facts(self):
+        self.store.change("remember", "allergy", "peanuts")
+        for i in range(1, 21):
+            self.store.change("remember", f"convention {i:02}", f"value {i:02}")
+        _, rows = self.store.snapshot("Does my allergy matter here?")
+        self.assertEqual([r["key"] for r in rows], ["allergy"] + [f"convention {i:02}" for i in range(20, 9, -1)])
 
     def test_correction_is_single_current_value_and_duplicate_is_idempotent(self):
         first = self.store.change("remember", " Editor ", "Vim")
