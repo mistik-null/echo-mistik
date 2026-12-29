@@ -104,7 +104,7 @@ The builder creates `dist/Echo_Mnema_Light_0.4.0.zip` with the software license 
 
 ## Echo and Mistik
 
-Echo is a smaller public implementation of ideas from Mistik. Mnema Light was written independently for this app. The private Mistik desktop application has its own memory, profile isolation, avatar and recovery workflows. Echo stores its own history locally.
+Echo is a smaller public implementation of ideas from Mistik. Mnema Light is a small version of my Mnema memory project, made for this app. The private Mistik desktop application has its own memory, profile isolation, avatar and recovery workflows. Echo stores its own history locally.
 
 - [Companion architecture essay](https://github.com/mistik-null/echo-mistik/blob/main/docs/Companion_AI_Architecture_Essay.pdf)
 - [Mistik architecture report](https://github.com/mistik-null/echo-mistik/blob/main/docs/Mistik_Architecture_Report_v2.pdf)
