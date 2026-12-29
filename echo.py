@@ -313,17 +313,21 @@ def clamp01(value):
     except Exception:
         return 0.0
 
-def build_visible_cognition(session, latest_message, reply=None):
-    """Return a safe, visible summary of Echo's background process.
-    This is not chain-of-thought. It is a compact UI status layer that shows
-    what kind of cognition is active without exposing hidden reasoning.
+def tokenize(text):
+    return set(re.findall(r"[^\W_]+", text))
+
+
+def build_visible_cognition(session, latest_message):
+    """Estimate mood and topic for the side panel by counting keywords in recent messages.
+    The model does not produce this estimate and it does not affect replies.
     """
     history = session.get("history", [])
     text = (latest_message or "").lower()
     combined = " ".join(
         m.get("content", "") for m in history[-8:] if isinstance(m.get("content", ""), str)
     ).lower()
-    combined = (combined + " " + text).strip()
+    words_in_text = tokenize(text)
+    words_in_combined = tokenize(combined) | words_in_text
 
     emotion_words = {
         "sad": ["sad", "tired", "alone", "lonely", "hurt", "depressed", "lost", "empty"],
@@ -333,9 +337,9 @@ def build_visible_cognition(session, latest_message, reply=None):
     }
     scores = {}
     for name, words in emotion_words.items():
-        scores[name] = min(1.0, sum(1 for w in words if w in combined) / 3.0)
+        scores[name] = min(1.0, len(words_in_combined.intersection(words)) / 3.0)
 
-    if any(w in text for w in ["fix", "code", "file", "error", "apply", "change", "delete", "add"]):
+    if words_in_text & {"fix", "code", "file", "error", "apply", "change", "delete", "add"}:
         mode = "practical repair"
     elif scores["sad"] > 0.2:
         mode = "soft emotional presence"
@@ -351,39 +355,16 @@ def build_visible_cognition(session, latest_message, reply=None):
         "focus": round(clamp01(0.50 + scores["urgent"] * 0.30 + (0.20 if mode == "practical repair" else 0)), 2),
     }
 
-    person_model = {
-        "current_need": "a concrete fix" if mode == "practical repair" else "a clear, gentle answer",
-        "tone_preference": "direct but soft",
-        "confidence": "medium",
-    }
-
     narrative_threads = []
-    if "echo" in combined or "voice" in combined:
+    if words_in_combined & {"echo", "voice"}:
         narrative_threads.append("building Echo's identity and presence")
-    if any(w in combined for w in ["code", "file", "panel", "window", "fix"]):
+    if words_in_combined & {"code", "file", "panel", "window", "fix"}:
         narrative_threads.append("turning the companion into working software")
-    if not narrative_threads:
-        narrative_threads.append("understanding the person behind the message")
-
-    pipeline = [
-        "listening to the latest message",
-        "estimating mood and practical intent",
-        "checking safety and honesty",
-        "choosing the right response mode",
-        "answering in Echo's soft voice",
-    ]
-    if reply:
-        pipeline.append("saving the exchange into session context")
-
-    inner_note = "I should be useful first, then gentle." if mode == "practical repair" else "I should answer softly without pretending certainty."
 
     return {
         "mode": mode,
-        "inner_note": inner_note,
         "emotional_momentum": emotional_momentum,
-        "person_model": person_model,
         "narrative_threads": narrative_threads,
-        "pipeline": pipeline,
         "updated_at": datetime.now().strftime("%H:%M:%S"),
     }
 
@@ -656,7 +637,7 @@ def chat():
         session["history"] = session["history"][-24:]
         session["turn"] += 1
         session["last_activity"] = datetime.now()
-        cognition = session["cognition"] = build_visible_cognition(session, message, reply)
+        cognition = session["cognition"] = build_visible_cognition(session, message)
         history_snapshot = list(session["history"])
     echo_memory.visit()
     schedule_background_cognition(api_key, history_snapshot, epoch)
@@ -773,15 +754,12 @@ HTML_PAGE = """<!DOCTYPE html>
   .thinking-row { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; padding: 4px 0; border-bottom: 1px dashed rgba(122,90,170,0.45); }
   .thinking-row span { color: #7a5aaa; }
   .thinking-row b { color: #00ff88; text-align: right; font-weight: 600; }
-  .thought-note { margin: 9px 0; padding: 8px; border-left: 2px solid #cc00ff; background: rgba(204,0,255,0.07); color: #efe8ff; font-size: 10px; line-height: 1.45; font-style: italic; }
   .thinking-section-title { color: #7a5aaa; font-size: 8px; letter-spacing: 1.5px; margin-top: 10px; margin-bottom: 5px; text-transform: uppercase; }
   .bar-row { margin: 5px 0; }
   .bar-label { display: flex; justify-content: space-between; font-size: 9px; color: #bd93f9; margin-bottom: 2px; }
   .bar-track { height: 5px; border-radius: 4px; background: rgba(122,90,170,0.25); overflow: hidden; }
   .bar-fill { height: 100%; background: linear-gradient(90deg, #7a3aaa, #00ff88); width: 0%; transition: width 0.45s ease; }
   .mini-text { color: #bd93f9; font-size: 10px; line-height: 1.45; }
-  .pipeline-list { padding-left: 16px; color: #bd93f9; font-size: 10px; line-height: 1.45; }
-  .pipeline-list li.active { color: #00ff88; }
   .lineage-card {
     margin-top: 14px;
     padding: 10px;
@@ -1068,7 +1046,7 @@ HTML_PAGE = """<!DOCTYPE html>
   </div>
 
   <div class="panel">
-    <div class="panel-title">⟨ background thinking ⟩</div>
+    <div class="panel-title">⟨ status ⟩</div>
     <div class="stat-row"><span class="stat-label">status</span><span class="stat-value">online</span></div>
     <div class="stat-row"><span class="stat-label">backend</span><span class="stat-value">__ECHO_MODEL__</span></div>
 
@@ -1109,18 +1087,13 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
 
     <div class="thinking-window">
-      <div class="thinking-header">LIVE THINKING PROGRESS</div>
-      <div class="thinking-row"><span>mode</span><b id="thinkMode">quiet attention</b></div>
-      <div class="thinking-row"><span>stage</span><b id="thinkStage">waiting</b></div>
-      <div class="thought-note" id="innerNote">Echo is waiting quietly.</div>
-      <div class="thinking-section-title">emotional momentum</div>
+      <div class="thinking-header">MOOD AND TOPIC</div>
+      <div class="mini-text">Simple keyword estimate from recent messages. It is not the model's reasoning and does not affect replies.</div>
+      <div class="thinking-row"><span>keyword category</span><b id="thinkMode">quiet attention</b></div>
+      <div class="thinking-section-title">mood estimate</div>
       <div id="emotionBars"></div>
-      <div class="thinking-section-title">person model</div>
-      <div id="personModel" class="mini-text">No signal yet.</div>
-      <div class="thinking-section-title">narrative threads</div>
-      <div id="threads" class="mini-text">No thread yet.</div>
-      <div class="thinking-section-title">pipeline</div>
-      <ol id="pipeline" class="pipeline-list"></ol>
+      <div class="thinking-section-title">topic estimate</div>
+      <div id="threads" class="mini-text">No topic keywords found.</div>
     </div>
   </div>
 </div>
@@ -1233,18 +1206,13 @@ HTML_PAGE = """<!DOCTYPE html>
 <script>
   let sessionId = 'echo-' + Date.now();
   let cachedEchoVoice = null;
-  let thinkingTimer = null;
-  let thinkingStep = 0;
   let isSending = false;
   let isEchoSpeaking = false;
 
   const defaultCognition = {
     mode: 'quiet attention',
-    inner_note: 'Echo is waiting quietly.',
     emotional_momentum: { warmth: 0.55, concern: 0.16, curiosity: 0.35, focus: 0.50 },
-    person_model: { current_need: 'unknown yet', tone_preference: 'direct but soft', confidence: 'low' },
-    narrative_threads: ['waiting for the first real signal'],
-    pipeline: ['waiting', 'listening', 'modelling tone', 'choosing response mode', 'answering softly']
+    narrative_threads: []
   };
 
   function escapeHtml(text) {
@@ -1269,11 +1237,9 @@ HTML_PAGE = """<!DOCTYPE html>
     chat.scrollTop = chat.scrollHeight;
   }
 
-  function updateThinkingPanel(cog, activeIndex = -1) {
+  function updateEstimatePanel(cog) {
     cog = cog || defaultCognition;
     document.getElementById('thinkMode').textContent = cog.mode || 'quiet attention';
-    document.getElementById('thinkStage').textContent = activeIndex >= 0 ? 'thinking' : 'settled';
-    document.getElementById('innerNote').textContent = cog.inner_note || 'Echo is listening.';
 
     const bars = document.getElementById('emotionBars');
     const momentum = cog.emotional_momentum || {};
@@ -1282,34 +1248,7 @@ HTML_PAGE = """<!DOCTYPE html>
       return `<div class="bar-row"><div class="bar-label"><span>${escapeHtml(k)}</span><span>${pct}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
     }).join('');
 
-    const pm = cog.person_model || {};
-    document.getElementById('personModel').innerHTML = Object.entries(pm).map(([k,v]) => `<div><b>${escapeHtml(k)}:</b> ${escapeHtml(v)}</div>`).join('') || 'No signal yet.';
-    document.getElementById('threads').innerHTML = (cog.narrative_threads || []).map(t => `• ${escapeHtml(t)}`).join('<br>') || 'No thread yet.';
-
-    const pipe = cog.pipeline || [];
-    document.getElementById('pipeline').innerHTML = pipe.map((step, i) => `<li class="${i === activeIndex ? 'active' : ''}">${escapeHtml(step)}</li>`).join('');
-  }
-
-  function startThinkingProgress() {
-    stopThinkingProgress(false);
-    const live = {
-      ...defaultCognition,
-      mode: 'active listening',
-      inner_note: 'I am reading the message, estimating intent, then choosing a careful answer.',
-      pipeline: ['listening to the latest message', 'estimating mood and practical intent', 'checking safety and honesty', 'choosing the right response mode', 'answering in Echo\\'s soft voice']
-    };
-    thinkingStep = 0;
-    updateThinkingPanel(live, thinkingStep);
-    thinkingTimer = setInterval(() => {
-      thinkingStep = (thinkingStep + 1) % live.pipeline.length;
-      updateThinkingPanel(live, thinkingStep);
-    }, 850);
-  }
-
-  function stopThinkingProgress(finalCog) {
-    if (thinkingTimer) clearInterval(thinkingTimer);
-    thinkingTimer = null;
-    if (finalCog) updateThinkingPanel(finalCog, -1);
+    document.getElementById('threads').innerHTML = (cog.narrative_threads || []).map(t => `• ${escapeHtml(t)}`).join('<br>') || 'No topic keywords found.';
   }
 
   function setFace(state) {
@@ -1434,7 +1373,6 @@ HTML_PAGE = """<!DOCTYPE html>
     input.value = '';
 
     setFace('alive');
-    startThinkingProgress();
 
     try {
       const res = await fetch('/chat', {
@@ -1450,7 +1388,7 @@ HTML_PAGE = """<!DOCTYPE html>
         data = {error: 'Server returned a non-JSON response'};
       }
 
-      stopThinkingProgress(data.cognition || null);
+      if (data.cognition) updateEstimatePanel(data.cognition);
 
       if (!res.ok) {
         appendMsg('system', data.error || ('Server error: ' + res.status));
@@ -1467,7 +1405,6 @@ HTML_PAGE = """<!DOCTYPE html>
         setFace('static');
       }
     } catch(e) {
-      stopThinkingProgress(defaultCognition);
       appendMsg('system', 'Connection error: ' + (e && e.message ? e.message : e));
       setFace('static');
     } finally {
@@ -1658,7 +1595,7 @@ HTML_PAGE = """<!DOCTYPE html>
         if (!voiceToggle.checked) stopEchoVoice();
       });
     }
-    updateThinkingPanel(defaultCognition, -1);
+    updateEstimatePanel(defaultCognition);
     const chat = document.getElementById('chat');
     if (chat) chat.innerHTML = '<div class="msg msg-system">Echo is ready — the simple public echo of Mistik.<br>Try /remember editor = Vim. A Groq key enables chat.</div>';
     loadWelcomeMemory();

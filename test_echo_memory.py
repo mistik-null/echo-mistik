@@ -241,6 +241,29 @@ class EchoMemoryRoutes(unittest.TestCase):
         self.assertIn("neither supplied nor in this conversation, say there is no confirmed memory of it", prompt)
         self.assertIn("Do not cite key names in replies.", prompt)
 
+    def test_panel_has_no_invented_progress_or_person_model(self):
+        cognition = self.chat("Please fix this code", paid=True).json["cognition"]
+        self.assertTrue({"pipeline", "inner_note", "person_model"}.isdisjoint(cognition))
+        page = self.client.get("/").get_data(as_text=True)
+        for text in ("pipeline", "innerNote", "inner_note", "personModel", "person_model", "person model",
+                     "thinkStage", "thinkingTimer", "startThinkingProgress", "LIVE THINKING", "background thinking"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, page)
+        self.assertIn("Simple keyword estimate", page)
+
+    def test_keyword_estimate_matches_whole_words_only(self):
+        def estimate(text):
+            result = echo.build_visible_cognition({"history": []}, text)
+            return {k: result[k] for k in ("mode", "emotional_momentum", "narrative_threads")}
+        neutral = estimate("")
+        self.assertEqual(neutral["narrative_threads"], [])
+        for text in ("I know", "Show the address", "My nomad profile", "Prefixes, decoded", "Echoes, invoices"):
+            with self.subTest(text=text):
+                self.assertEqual(estimate(text), neutral)
+        self.assertGreater(estimate("Do it now!")["emotional_momentum"]["concern"],
+                           neutral["emotional_momentum"]["concern"])
+        self.assertEqual(estimate("Fix it.")["mode"], "practical repair")
+
 
 if __name__ == "__main__":
     unittest.main()
