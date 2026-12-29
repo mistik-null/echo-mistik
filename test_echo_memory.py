@@ -23,8 +23,10 @@ def setUpModule():
     tmp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(tmp.cleanup)
     with patch.dict(os.environ, {"ECHO_DATA_DIR":tmp.name}):
-        global config, echo, keyword_estimate, provider, sessions
+        global background, claims, config, echo, keyword_estimate, provider, sessions
         echo = importlib.import_module("echo")
+        background = importlib.import_module("echo_app.background")
+        claims = importlib.import_module("echo_app.claims")
         config = importlib.import_module("echo_app.config")
         keyword_estimate = importlib.import_module("echo_app.estimate")
         provider = importlib.import_module("echo_app.provider")
@@ -116,7 +118,7 @@ class EchoMemoryRoutes(RouteFixture):
         model.chat.completions.create.return_value = answer(json.dumps(
             {"suggestions":[{"key":"editor","value":"Vim"}]}))
         history = [{"role":"user","content":"I like Vim."},{"role":"assistant","content":"I assume blue."}]*3
-        echo.suggest_memories(model,history,self.store.generation())
+        background.suggest_memories(model,history,self.store.generation())
         self.assertNotIn("I assume blue.", model.chat.completions.create.call_args.kwargs["messages"][-1]["content"])
         pending, = self.client.get("/api/memory").json["suggestions"]
         accepted = self.client.post("/api/memory", json={"action":"remember","key":"editor","value":"Vim","proposal_id":pending["id"]}).json["fact"]
@@ -423,7 +425,7 @@ class MemoryClaimNotes(RouteFixture):
 
     def test_any_exception_in_the_check_returns_the_reply(self):
         for name in ("audit_reply", "judge_claim_detailed"):
-            with self.subTest(name=name), patch.object(echo, name, side_effect=ValueError("PrivateText")):
+            with self.subTest(name=name), patch.object(claims, name, side_effect=ValueError("PrivateText")):
                 with self.assertLogs(level="DEBUG") as logs:
                     self.assertEqual(self.ask(), [])
                 self.assertNotIn("PrivateText", "\n".join(logs.output))
