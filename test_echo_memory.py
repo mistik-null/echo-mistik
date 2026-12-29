@@ -23,13 +23,14 @@ def setUpModule():
     tmp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(tmp.cleanup)
     with patch.dict(os.environ, {"ECHO_DATA_DIR":tmp.name}):
-        global background, claims, config, echo, keyword_estimate, provider, sessions
+        global background, claims, config, echo, keyword_estimate, provider, routes, sessions
         echo = importlib.import_module("echo")
         background = importlib.import_module("echo_app.background")
         claims = importlib.import_module("echo_app.claims")
         config = importlib.import_module("echo_app.config")
         keyword_estimate = importlib.import_module("echo_app.estimate")
         provider = importlib.import_module("echo_app.provider")
+        routes = importlib.import_module("echo_app.routes")
         sessions = importlib.import_module("echo_app.sessions")
 
 
@@ -47,13 +48,13 @@ class RouteFixture(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = MnemaLight(tmp.name)
         self.enter_patch(patch.object(config, "echo_memory", self.store))
-        self.worker = self.enter_patch(patch.object(echo, "schedule_background_cognition"))
+        self.worker = self.enter_patch(patch.object(routes, "schedule_background_cognition"))
         self.provider = self.enter_patch(patch.object(provider, "groq_client"))
         self.create = self.provider.return_value.chat.completions.create
         self.create.return_value = answer("Ordinary model reply.")
         with sessions.sessions_lock:
             sessions.sessions.clear()
-        self.enter_patch(patch.object(echo, "check_rate_limit", return_value=True))
+        self.enter_patch(patch.object(routes, "check_rate_limit", return_value=True))
         self.client = echo.app.test_client()
 
     def enter_patch(self, patcher):
@@ -174,7 +175,7 @@ class EchoMemoryRoutes(RouteFixture):
         self.assertEqual(self.store.dream_status()["dream_count"],0)
 
     def test_failed_save_is_not_reported_as_success(self):
-        with patch.object(self.store,"change",side_effect=echo.sqlite3.OperationalError("disk unavailable")):
+        with patch.object(self.store,"change",side_effect=routes.sqlite3.OperationalError("disk unavailable")):
             with self.assertLogs(echo.app.logger, level="ERROR"):
                 response = self.chat("/remember editor = Vim")
         self.assertEqual(response.status_code,503)
