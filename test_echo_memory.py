@@ -210,6 +210,16 @@ class EchoMemoryRoutes(unittest.TestCase):
             self.assertEqual(self.chat(text, paid=True).status_code, 404)
         self.provider.assert_not_called()
 
+    def test_unmatched_questions_still_receive_saved_facts(self):
+        for pair in ("name = Ada", "allergy = peanuts", "job = nurse", "editor = Vim"):
+            self.chat("/remember " + pair)
+        for text in ("Suggest a snack for me", "Who am I?"):
+            with self.subTest(text=text):
+                self.assertEqual(self.chat(text, paid=True).status_code, 200)
+                sent = json.dumps(self.create.call_args.kwargs["messages"])
+                self.assertIn("peanuts", sent)
+                self.assertIn("Ada", sent)
+
 
 if __name__ == "__main__":
     unittest.main()
