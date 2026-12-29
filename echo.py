@@ -21,6 +21,9 @@ from mistikguard.memory_audit import audit_reply
 from echo_app import config, provider
 from echo_app.estimate import build_visible_cognition
 from echo_app.prompts import build_chat_messages
+from echo_app.commands import memory_reply
+from echo_app.sessions import (check_rate_limit, clear_histories, get_or_create_session, reset_session, save_turn,
+                               sessions, sessions_lock, take_context_notice)
 from mnema_light import MemoryInput, MemoryConflict, MemoryMissing
 
 # Mistikguard logs claims at debug level and raw provider errors as warnings. Both can contain chat text.
@@ -197,63 +200,6 @@ def schedule_background_cognition(api_key, history_snapshot, epoch):
     thread = threading.Thread(target=_worker, daemon=True)
     thread.start()
 
-sessions = {}
-sessions_lock = threading.Lock()
-ip_last_request = {}
-ip_lock = threading.Lock()
-
-
-CONTEXT_NOTICE = ("Confirmed memory changed, so this chat continues with a fresh context. "
-                  "Earlier messages stay visible here but are no longer sent to the model.")
-
-
-def take_context_notice(session):
-    """Return the reset notice once, with the first successful reply after the reset."""
-    due, session["context_reset"] = session["context_reset"], False
-    return {"context_notice": CONTEXT_NOTICE} if due else {}
-
-
-def get_or_create_session(session_id, epoch):
-    now = datetime.now()
-    cutoff = now - timedelta(minutes=config.SESSION_TIMEOUT_MINUTES)
-    with sessions_lock:
-        expired = [sid for sid, item in sessions.items() if item["last_activity"] < cutoff]
-        for sid in expired:
-            del sessions[sid]
-        session = sessions.get(session_id)
-        if session and session["epoch"] > epoch:
-            raise MemoryConflict("Memory changed. Please send your question again.")
-        if session is None or session["epoch"] != epoch:
-            if session is None or session["cleared"]:
-                config.echo_memory.visit(new_session=True)
-            lost_context = bool(session and (session["history"] or session["context_reset"]))
-            session = {"history": [], "user_messages": [], "epoch": epoch, "turn": 0,
-                       "context_reset": lost_context, "cleared": False,
-                       "cognition": build_visible_cognition({"history": []}, "")}
-            sessions[session_id] = session
-        session["last_activity"] = now
-        return session
-
-
-def reset_session(session_id):
-    with sessions_lock:
-        session = sessions.get(session_id)
-        if session:
-            session["history"] = []
-            session["user_messages"] = []
-            session["context_reset"] = False
-            session["turn"] += 1
-            session["cognition"] = build_visible_cognition(session, "")
-            session["last_activity"] = datetime.now()
-
-
-def check_rate_limit(ip):
-    now = time.time()
-    with ip_lock:
-        if now - ip_last_request.get(ip, 0) < config.RATE_LIMIT_SECONDS: return False
-        ip_last_request[ip] = now
-        return True
-
 
 def web_file(name):
     return Path(config.BASE_DIR, "echo_app", "web", name).read_text(encoding="utf-8")
@@ -308,66 +254,6 @@ def face_image():
 
 def face_image_svg():
     return Response(FACE_SVG, mimetype="image/svg+xml")
-
-def known_key(label):
-    """Find a current or forgotten key. Text that cannot be a key was never saved."""
-    try:
-        return config.echo_memory.lookup(label)
-    except MemoryInput:
-        return None
-
-
-def memory_reply(message):
-    """Handle explicit local operations and exact-key questions without an API call."""
-    command, _, rest = message.partition(" ")
-    command = command.casefold()
-    rest = rest.strip()
-    # Only explicit memory requests are parsed as writes. General chat cannot edit the store.
-    natural = message.strip().removesuffix(".").removesuffix("?")
-    if not command.startswith("/"):
-        for pattern, operation in (
-            (r"remember (?:that )?my (.+?) (?:is|are) (.+)", "/remember"),
-            (r"(?:correct|update|change) my (.+?) to (.+)", "/correct"),
-            (r"forget my (.+)", "/forget"),
-            (r"(?:do you remember|what do you remember about) my (.+)", "/recall"),
-        ):
-            match = re.fullmatch(pattern, natural, flags=re.IGNORECASE)
-            if match:
-                if operation != "/remember":
-                    known = known_key(match.group(1))
-                    if known is None:
-                        return None  # An ordinary sentence, not a request about a saved key.
-                    if known["value"] is None:
-                        return f"No confirmed memory for {known['label']}."
-                command = operation
-                rest = " = ".join(match.groups())
-                break
-    if command in {"/remember", "/correct"}:
-        key, sep, value = rest.partition("=")
-        if not sep:
-            raise MemoryInput(f"Use {command} key = value.")
-        row = config.echo_memory.change(command[1:], key, value)
-        return f"Saved {row['label']} = {row['value']} (revision {row['revision']})."
-    if command == "/forget":
-        row = config.echo_memory.change("forget", rest)
-        return f"Forgot {row['label']}."
-    if command == "/recall":
-        row = config.echo_memory.recall(rest)
-        return f"{row['label']} = {row['value']}" if row else f"No confirmed memory for {rest}."
-    if command == "/memories":
-        entries = config.echo_memory.entries()
-        return "\n".join(f"{r['label']} = {r['value']}" for r in entries) or "No confirmed memories yet."
-    if command.startswith("/"):
-        raise MemoryInput("Use /remember, /correct, /recall, /forget or /memories.")
-    question = re.fullmatch(r"(?:what is|what are|what's)\s+my\s+(.+)", message.rstrip("?").strip(),
-                            flags=re.IGNORECASE)
-    if question:
-        row = known_key(question.group(1))
-        if row:
-            if row["value"] is None:
-                return f"No confirmed memory for {row['label']}."
-            return f"{row['label']} = {row['value']}"
-    return None
 
 
 @app.errorhandler(MemoryInput)
@@ -466,17 +352,7 @@ def chat():
     if not reply:
         return jsonify(error="Groq returned an empty reply. Try again.")
     unsupported = find_unsupported_claims(api_key, reply, user_messages, epoch)
-    with sessions_lock:
-        if sessions.get(session_id) is not session or session["turn"] != turn or config.echo_memory.generation() != epoch:
-            raise MemoryConflict("The conversation or memory changed. Please send your question again.")
-        session["history"].extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
-        session["history"] = session["history"][-24:]
-        session["user_messages"] = user_messages  # Untrimmed: older messages remain evidence for claim checks.
-        session["turn"] += 1
-        session["last_activity"] = datetime.now()
-        cognition = session["cognition"] = build_visible_cognition(session, message)
-        history_snapshot = list(session["history"])
-        notice = take_context_notice(session)
+    cognition, history_snapshot, notice = save_turn(session_id, session, turn, epoch, user_messages, reply)
     config.echo_memory.visit()
     schedule_background_cognition(api_key, history_snapshot, epoch)
     return jsonify(reply=reply, supplied_keys=[fact["key"] for fact in facts],
@@ -546,13 +422,7 @@ def memory_status():
 def clear_local_memory():
     json_object()
     config.echo_memory.clear()
-    with sessions_lock:
-        # Drop the text but keep the entries, so open chats can be told that their context was reset.
-        for session in sessions.values():
-            session["context_reset"] = session["context_reset"] or bool(session["history"])
-            session["history"] = []
-            session["user_messages"] = []
-            session["cleared"] = True
+    clear_histories()
     return jsonify({
         "ok": True,
         "message": "Echo's local memory and dream notes were cleared.",

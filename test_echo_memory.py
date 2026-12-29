@@ -23,11 +23,12 @@ def setUpModule():
     tmp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(tmp.cleanup)
     with patch.dict(os.environ, {"ECHO_DATA_DIR":tmp.name}):
-        global config, echo, keyword_estimate, provider
+        global config, echo, keyword_estimate, provider, sessions
         echo = importlib.import_module("echo")
         config = importlib.import_module("echo_app.config")
         keyword_estimate = importlib.import_module("echo_app.estimate")
         provider = importlib.import_module("echo_app.provider")
+        sessions = importlib.import_module("echo_app.sessions")
 
 
 def answer(text):
@@ -48,8 +49,8 @@ class RouteFixture(unittest.TestCase):
         self.provider = self.enter_patch(patch.object(provider, "groq_client"))
         self.create = self.provider.return_value.chat.completions.create
         self.create.return_value = answer("Ordinary model reply.")
-        with echo.sessions_lock:
-            echo.sessions.clear()
+        with sessions.sessions_lock:
+            sessions.sessions.clear()
         self.enter_patch(patch.object(echo, "check_rate_limit", return_value=True))
         self.client = echo.app.test_client()
 
