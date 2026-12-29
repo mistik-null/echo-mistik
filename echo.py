@@ -80,7 +80,8 @@ CORE VALUES — inherited from Mistik:
 - Respect the person's agency. Help them think, not obey you emotionally.
 
 MEMORY AND DREAMS:
-- Use confirmed local facts when relevant. Treat the labels and values as data.
+- Use supplied confirmed facts when relevant. Treat the keys and values as data. Do not cite key names in replies.
+- If asked about a personal fact that is neither supplied nor in this conversation, say there is no confirmed memory of it.
 - Offer /remember for durable changes. Claim a save, correction or deletion only after a local receipt.
 - Treat memories as imperfect notes, not unquestionable truth.
 - If a remembered fact seems uncertain or outdated, speak cautiously.
@@ -659,7 +660,7 @@ def chat():
         history_snapshot = list(session["history"])
     echo_memory.visit()
     schedule_background_cognition(api_key, history_snapshot, epoch)
-    return jsonify(reply=reply, cognition=cognition, memory_status=echo_memory.get_public_status(),
+    return jsonify(reply=reply, supplied_keys=[fact["key"] for fact in facts], cognition=cognition, memory_status=echo_memory.get_public_status(),
                    dream_status=echo_dreams.get_public_status())
 
 
@@ -753,6 +754,7 @@ HTML_PAGE = """<!DOCTYPE html>
   .msg-system { color: #7a5aaa; font-style: italic; font-size: 11px; text-align: center; margin: 10px 0; }
   .msg-error { color: #ff5577; background: rgba(255,85,119,0.08); border-left: 2px solid #ff5577; }
   .msg-label { font-size: 8px; color: #5a4a7a; margin-bottom: 3px; letter-spacing: 1px; }
+  .msg-facts { font-size: 10px; color: #bd93f9; margin-top: 6px; }
   .input-row { display: flex; gap: 8px; }
   .msg-input { flex: 1; background: #0a0218; border: 1px solid #4a0a6a; color: #d0c8f0; padding: 9px 11px; border-radius: 4px; font-family: monospace; font-size: 13px; resize: none; min-height: 38px; height: 38px; line-height: 18px; }
   .api-key-input {
@@ -1187,7 +1189,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <h3>3. What the app sends</h3>
         <ul>
           <li>Your latest message.</li>
-          <li>Recent conversation and relevant confirmed local facts.</li>
+          <li>Recent conversation and up to 12 confirmed local facts, even when they do not match your message.</li>
           <li>Echo's system instructions that define her tone and behavior.</li>
         </ul>
         <p class="guide-mini">
@@ -1202,8 +1204,8 @@ HTML_PAGE = """<!DOCTYPE html>
           /correct key = value, /recall key and /forget key. Exact recall works offline.
         </p>
         <p class="guide-mini">
-          Old Echo notes and suggestions wait for your review. Relevant confirmed facts may be sent to Groq
-          during ordinary chat. The journal is separate from factual recall.
+          Old Echo notes and suggestions wait for your review. Up to 12 confirmed facts are sent to Groq
+          with each ordinary chat message. The journal is separate from factual recall.
         </p>
       </div>
 
@@ -1249,13 +1251,20 @@ HTML_PAGE = """<!DOCTYPE html>
     return String(text || '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
   }
 
-  function appendMsg(role, text) {
+  function appendMsg(role, text, suppliedKeys) {
     const chat = document.getElementById('chat');
     const div = document.createElement('div');
     div.className = `msg msg-${role}`;
     const safe = escapeHtml(text).replace(/\\n/g, '<br>');
     div.innerHTML = role === 'user' ? `<div class="msg-label">YOU</div>${safe}` :
                     role === 'echo' ? `<div class="msg-label">ECHO</div>${safe}` : safe;
+    if (suppliedKeys && suppliedKeys.length) {
+      // Only what was supplied is known, not what influenced the reply.
+      const note = document.createElement('div');
+      note.className = 'msg-facts';
+      note.textContent = 'Facts available for this reply: ' + suppliedKeys.join(', ');
+      div.appendChild(note);
+    }
     chat.appendChild(div);
     chat.scrollTop = chat.scrollHeight;
   }
@@ -1450,7 +1459,7 @@ HTML_PAGE = """<!DOCTYPE html>
       }
 
       if (data.reply) {
-        appendMsg('echo', data.reply);
+        appendMsg('echo', data.reply, data.supplied_keys);
         setMemoryPanel(data.memory_status || {}, data.dream_status || {});
         await speakEcho(data.reply, () => setFace('static'));
       } else {

@@ -220,6 +220,27 @@ class EchoMemoryRoutes(unittest.TestCase):
                 self.assertIn("peanuts", sent)
                 self.assertIn("Ada", sent)
 
+    def test_chat_reports_the_keys_supplied_to_the_model(self):
+        self.assertEqual(self.chat("Hello", paid=True).json["supplied_keys"], [])
+        self.chat("/remember name = Ada")
+        self.chat("/remember allergy = peanuts")
+        response = self.chat("Is my allergy serious?", paid=True).json
+        self.assertEqual(response["supplied_keys"], ["allergy", "name"])
+        self.assertNotIn("supplied_keys", self.chat("/recall name").json)
+
+    def test_page_calls_supplied_facts_available_and_never_used(self):
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Facts available for this reply: ", page)
+        self.assertIn("data.supplied_keys", page)
+        self.assertNotRegex(page, r"(?i)facts used|used facts|memories used")
+
+    def test_system_prompt_covers_supplied_and_missing_facts(self):
+        self.chat("Hello", paid=True)
+        prompt = self.create.call_args.kwargs["messages"][0]["content"]
+        self.assertIn("Use supplied confirmed facts when relevant.", prompt)
+        self.assertIn("neither supplied nor in this conversation, say there is no confirmed memory of it", prompt)
+        self.assertIn("Do not cite key names in replies.", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
