@@ -142,7 +142,7 @@ def chat():
     if not isinstance(raw, str) or not 0 < len(raw.strip()) <= config.MAX_MESSAGE_LENGTH:
         raise MemoryInput(f"Enter a message of up to {config.MAX_MESSAGE_LENGTH} characters.")
     message = raw.strip()
-    local = memory_reply(message)
+    local = memory_reply(message, session_id)
     if local is not None:
         session = get_or_create_session(session_id, config.echo_memory.generation())
         with sessions_lock:
@@ -168,6 +168,9 @@ def chat():
         reply = (response.choices[0].message.content or "").strip()
     except Exception as exc:
         app.logger.warning("Chat provider unavailable (%s)", type(exc).__name__)
+        limit = provider.daily_limit_message(exc)
+        if limit:
+            return jsonify(error=limit), 429
         return jsonify(error="Groq could not complete the request. Check the key, model and connection."), 502
     if not reply:
         return jsonify(error="Groq returned an empty reply. Try again.")
