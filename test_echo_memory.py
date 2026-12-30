@@ -449,18 +449,22 @@ class MemoryRequestsInWords(RouteFixture):
         self.assertEqual(self.store.recall("trip to Rome")["value"], "in July")
         self.provider.assert_not_called()
 
-    def test_correcting_an_unsaved_value_clears_the_chat_and_says_how_to_save(self):
-        for text in ("Correction: my street is Oak now", "I was wrong, my street is Oak", "Change my street to Oak"):
+    def test_correcting_something_unsaved_is_ordinary_chat_and_keeps_the_context(self):
+        for statement, text in (
+                ("My essay is too long.", "Can you change my essay to a shorter version?"),
+                ("My code is broken.", "Update my code to use a loop."),
+                ("My train is delayed.", "I was wrong, my train is on time."),
+                ("My favourite band is Velmora.", "Correction: my favourite band is Oskavinter now.")):
             with self.subTest(text=text):
-                self.chat("By the way, My  Street is Elm.", paid=True)
+                self.chat(statement, paid=True, session=text)
                 self.create.reset_mock()
-                reply = self.chat(text, paid=True).json["reply"]
-                self.create.assert_not_called()
-                self.assertIn("Nothing was saved about your street", reply)
-                self.assertIn("/remember street = Oak", reply)
-                self.assert_ordinary("Hello")
-                self.assertNotIn("Elm", self.sent())
-        self.assertEqual(self.store.entries(), [])
+                response = self.chat(text, paid=True, session=text)
+                self.assertEqual((response.status_code, response.json.get("reply")), (200, "Ordinary model reply."))
+                self.create.assert_called_once()
+                sent = self.create.call_args.kwargs["messages"]
+                self.assertIn({"role": "user", "content": statement}, sent)
+                self.assertEqual(sent[-1], {"role": "user", "content": text})
+        self.assertEqual((self.store.entries(), self.store.generation()), ([], 0))
 
     def test_a_forgotten_key_mentioned_again_in_the_chat_is_cleared_from_it(self):
         self.chat("/remember street = Elm")

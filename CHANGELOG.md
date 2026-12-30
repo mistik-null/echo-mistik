@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 - Echo recognises more ways to ask for a memory change, with or without “please”, “can you” or “could you” and a final “.”, “!” or “?”. Examples: “Please forget my street.”, “I don’t want you to remember my street any more. Forget it.”, “Correction: my street is Oak now”, “I was wrong, my street is Oak” and “Remember that my trip was in May”. Previously some of these reached the model, which could promise to forget and then repeat the value.
-- If you ask to forget or correct something that was never saved but that you mentioned as “my … is …” in this chat, the chat context is cleared, so the value is not sent to the model again. The reply says that nothing was saved. Ordinary chat still saves nothing.
+- If you ask to forget something that was never saved but that you mentioned as “my … is …” in this chat, the chat context is cleared, so the value is not sent to the model again. The reply says that nothing was saved. A correction of something that was never saved is ordinary chat and clears nothing. Ordinary chat still saves nothing.
 - A final “!” or “?” and a final “, please” are no longer saved as part of a value given in words. Slash commands keep the exact text.
 - When Groq’s daily token limit is reached, the chat says so and shows when to try again, if Groq gives a time.
 - **Privacy change:** more confirmed facts are now sent to Groq. Every ordinary chat message carries up to 4000 characters of keys and values instead of at most 12 facts, so an older fact such as an allergy is no longer left out just because you saved 12 newer ones. Facts that match the message come first, then the most recent. This also uses more of your Groq token limits. The check for unsupported memories still sends at most 12 facts.

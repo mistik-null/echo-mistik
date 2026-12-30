@@ -32,7 +32,7 @@ REQUESTS = tuple((re.compile(pattern, flags=re.IGNORECASE), operation, separator
 ))
 
 # "Forget my last question" is about the conversation, even after "My last question was ...".
-ABOUT_THE_CHAT = re.compile(r"(?:(?:last|previous|earlier|first|other) )?(?:questions?|messages?|requests?|mind)",
+ABOUT_THE_CHAT = re.compile(r"(?:(?:last|previous|earlier|first|other) )?(?:questions?|messages?|requests?)",
                             flags=re.IGNORECASE)
 
 
@@ -55,21 +55,16 @@ def parse_request(message):
     return None
 
 
-def forget_chat(operation, splits, session_id):
+def forget_chat(topic, session_id):
     """Drop the chat context when it holds a value that was never saved. Return the reply, or None."""
-    for topic, value in splits:
-        if ABOUT_THE_CHAT.fullmatch(topic) or not said_in_chat(session_id, topic):
-            continue
-        reset_session(session_id)
-        for item in config.echo_memory.proposals():
-            if item["label"].casefold() == topic.casefold():
-                config.echo_memory.dismiss(item["id"])
-        reply = (f"Nothing was saved about your {topic}, so there was nothing to {operation[1:]}. "
-                 "Your earlier messages stay visible in this chat but are no longer sent to the model.")
-        if value:
-            reply += f" To save the new value, type /remember {topic} = {value}"
-        return reply
-    return None
+    if ABOUT_THE_CHAT.fullmatch(topic) or not said_in_chat(session_id, topic):
+        return None
+    reset_session(session_id)
+    for item in config.echo_memory.proposals():
+        if item["label"].casefold() == topic.casefold():
+            config.echo_memory.dismiss(item["id"])
+    return (f"Nothing was saved about your {topic}, so there was nothing to forget. "
+            "Your earlier messages stay visible in this chat but are no longer sent to the model.")
 
 
 def memory_reply(message, session_id):
@@ -88,8 +83,8 @@ def memory_reply(message, session_id):
             if saved:
                 topic, value = saved[0][1]
             else:
-                # Without a saved value this is about the chat, a forgotten key or nothing the app knows.
-                reply = None if command == "/recall" else forget_chat(command, splits, session_id)
+                # Only a forget request may clear the chat: "Change my essay to a shorter version" needs its context.
+                reply = forget_chat(topic, session_id) if command == "/forget" else None
                 if reply is None and known:
                     reply = f"No confirmed memory for {known[0][0]['label']}."
                 return reply

@@ -44,7 +44,7 @@ Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory comman
 3. Restart Echo and type **/recall editor**. The result is **editor = Kate**.
 4. Type **/forget editor** and ask again. Echo reports that it has no confirmed memory for that key.
 
-**/memories** lists all current entries. Echo also understands explicit phrases such as “Remember that my editor is Vim”, “Update my editor to Kate”, “What is my editor?” and “Forget my editor”. These phrases must say “my”. Sentences about “the” or “our” something go to the model as ordinary chat, and so do requests about a key that you neither saved nor mentioned in this chat. Use the same key for the same topic. Different keys can represent different meanings. The store does not try to reconcile arbitrary paraphrases automatically.
+**/memories** lists all current entries. Echo also understands explicit phrases such as “Remember that my editor is Vim”, “Update my editor to Kate”, “What is my editor?” and “Forget my editor”. These phrases must say “my”. Sentences about “the” or “our” something go to the model as ordinary chat, and so do requests about a key that was never saved. The one exception is a forget request about something you mentioned in this chat, described below. Use the same key for the same topic. Different keys can represent different meanings. The store does not try to reconcile arbitrary paraphrases automatically.
 
 You can also ask in these ways, with or without “please”, “can you” or “could you”, and with a final “.”, “!” or “?”
 
@@ -54,7 +54,7 @@ You can also ask in these ways, with or without “please”, “can you” or �
 
 The request must be the whole message. “Forget my editor, let’s talk about music” goes to the model and changes nothing.
 
-If you ask Echo to forget or correct something that was never saved, but you wrote “my \<topic\> is …” with the same topic earlier in this chat, the app clears the chat context and any suggestion with that name. It tells you that nothing was saved and that the earlier messages are no longer sent to the model. The whole earlier chat is cleared, not just that value. “I live on Elm Street” is not recognised as a statement about “my street”.
+If you ask Echo to forget something that was never saved, but you wrote “my \<topic\> is …” with the same topic earlier in this chat, the app clears the chat context and any suggestion with that name. It tells you that nothing was saved and that the earlier messages are no longer sent to the model. The whole earlier chat is cleared, not just that value. “I live on Elm Street” is not recognised as a statement about “my street”. A correction of something that was never saved, such as “Change my essay to a shorter version”, is ordinary chat and clears nothing.
 
 ## How decisions work
 
