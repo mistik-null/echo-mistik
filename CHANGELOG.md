@@ -2,18 +2,21 @@
 
 ## [Unreleased]
 
-- The code is split into modules in `echo_app/`, and `echo.py` is now a small starter. Start Echo with `python echo.py` as before. Behaviour, dependencies and the database are unchanged.
+- **Privacy change:** more confirmed facts are now sent to Groq. Every ordinary chat message carries up to 4000 characters of keys and values instead of at most 12 facts, so an older fact such as an allergy is no longer left out just because you saved 12 newer ones. Facts that match the message come first, then the most recent. This also uses more of your Groq token limits. The check for unsupported memories still sends at most 12 facts.
+- Echo is told that she cannot save anything herself and must never say that she noted, saved or will remember something. When you share or ask about a personal fact that is missing, she should explain “Remember that my \<topic\> is \<value\>” and `/remember <topic> = <value>`. This is an instruction, not a guarantee.
+- `evals/live_eval.py` tests Echo with the real model and your own Groq key. See the README.
+- The code is split into modules in `echo_app/`, and `echo.py` is now a small starter. Start Echo with `python echo.py` as before. This split changes no behaviour, dependencies or database.
 - Settings such as `PORT` moved from `echo.py` to `echo_app/config.py`.
 - The source ZIP includes `echo_app/` with its subfolders.
 
 ## v0.4.0 · Notes about unsupported memories
 
 - When a reply claims a memory that neither your confirmed facts nor your messages in this chat support, a note under it says “Not found in confirmed memories or recent messages”. The reply is never blocked or changed.
-- **Cost and privacy:** a flagged reply uses up to 2 extra Groq checks with your key. Each may retry once, and the reply takes longer. Each check sends the sentence, your messages in this chat and up to 12 confirmed facts. Other replies make no extra request.
+- **Cost and privacy:** a flagged reply uses up to 2 extra Groq checks with your key. Each may retry once, and the reply takes longer. Each check sends the sentence, your messages in this chat and at most 12 confirmed facts. Other replies make no extra request.
 - Known limits: “Your sister’s name is Olia” without a memory phrase is not detected. The judge can be wrong, and if it fails the reply appears without any sign that the check did not run.
 - New dependency: [mistikguard](https://github.com/mistik-null/mistikguard) 0.1.2 or later, below 0.2. Run `pip install -r requirements.txt` again when upgrading. Only its claim check is used. Mnema Light remains the only memory.
 - `/cognition` returns 400 for JSON that is not an object.
-- **Privacy change:** more confirmed facts are now sent to Groq. Every ordinary chat message carries up to 12 confirmed facts, including facts unrelated to the message. Previously only matching facts were sent.
+- **Privacy change:** more confirmed facts are now sent to Groq. In this version every ordinary chat message carries at most 12 confirmed facts, including facts unrelated to the message. Previously only matching facts were sent.
 - Natural-language memory phrases now require “my”. Sentences such as “Change the subject to cooking” go to the model, as do requests about a key that was never saved. “What is the editor?” and “What is editor?” are no longer answered from the store. Slash commands are unchanged.
 - A natural request to correct or forget an already forgotten key now answers “No confirmed memory”.
 - Each model reply lists the facts that were available to it. Echo does not know which of them the model used.

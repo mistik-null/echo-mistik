@@ -155,8 +155,8 @@ __ECHO_CSS__</style>
         <h3>3. What the app sends</h3>
         <ul>
           <li>Your latest message.</li>
-          <li>Recent conversation and up to 12 confirmed local facts, even when they do not match your message.</li>
-          <li>When a reply seems to claim an unsupported memory: up to 2 of its sentences for checking, each with your messages in this chat and up to 12 confirmed facts.</li>
+          <li>Recent conversation and up to 4000 characters of confirmed facts, even when they do not match your message.</li>
+          <li>When a reply seems to claim an unsupported memory: up to 2 of its sentences for checking, each with your messages in this chat and at most 12 confirmed facts.</li>
           <li>Echo's system instructions that define her tone and behavior.</li>
         </ul>
         <p class="guide-mini">
@@ -170,9 +170,13 @@ __ECHO_CSS__</style>
           Mnema Light stores facts that you confirm. Open Manage memories or use /remember key = value,
           /correct key = value, /recall key and /forget key. Exact recall works offline.
         </p>
+        <p>
+          Echo cannot save facts from ordinary chat. To save one, type “Remember that my topic is value”
+          or /remember topic = value.
+        </p>
         <p class="guide-mini">
-          Old Echo notes and suggestions wait for your review. Up to 12 confirmed facts are sent to Groq
-          with each ordinary chat message. The journal is separate from factual recall.
+          Old Echo notes and suggestions wait for your review. Each ordinary chat message sends Groq
+          your confirmed facts, up to 4000 characters of keys and values. Facts that match the message come first, then the most recent. The journal is separate from factual recall.
         </p>
       </div>
 

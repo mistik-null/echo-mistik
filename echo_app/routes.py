@@ -155,7 +155,7 @@ def chat():
     if not check_rate_limit(request.remote_addr or "unknown"):
         return jsonify(error="Please wait a moment before sending another chat message."), 429
 
-    epoch, facts = config.echo_memory.snapshot(message)
+    epoch, facts = config.echo_memory.snapshot(message, budget=config.CHAT_FACT_BUDGET)
     session = get_or_create_session(session_id, epoch)
     with sessions_lock:
         history = list(session["history"])
