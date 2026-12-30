@@ -5,7 +5,8 @@
 
 Echo is a small Python web app for chatting with a companion that remembers information between sessions. In version 0.4.0, **Mnema Light** stores the facts you confirm in a local SQLite database. You can ask Echo what it remembers, correct an answer and forget a fact from the same chat. Groq handles ordinary conversation.
 
-<p align="center"><img src="assets/echo.jpg" width="270" alt="Echo companion portrait"></p>
+<p align="center"><img src="assets/echo-demo.gif" width="760" alt="Echo is asked to invent a memory and the app notes that nothing supports it. Then a fact is saved, corrected, recalled and forgotten."></p>
+<p align="center"><sub>Asked to invent a memory, Echo does. The app notes that nothing supports it. Recorded in the real app, replaying a reply from an earlier Groq session.</sub></p>
 
 ## License
 
