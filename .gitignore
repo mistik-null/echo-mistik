@@ -23,6 +23,7 @@ echo_dreams.json
 echo_mnema_light.sqlite3*
 
 # Local generated/user-specific files
+evals/results/
 *.log
 .DS_Store
 Thumbs.db
