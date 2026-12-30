@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Modified for the optional Sophrometis Light preview.
 """The Flask app: request checks, error replies and routes."""
 import os
 import re
@@ -143,6 +144,9 @@ def chat():
         raise MemoryInput(f"Enter a message of up to {config.MAX_MESSAGE_LENGTH} characters.")
     message = raw.strip()
     local = memory_reply(message, session_id)
+    if local is None and config.SL08:
+        from echo_app.sl11 import move_notice
+        local = move_notice(message, config.echo_memory)
     if local is not None:
         session = get_or_create_session(session_id, config.echo_memory.generation())
         with sessions_lock:
@@ -154,6 +158,10 @@ def chat():
         raise MemoryInput("Enter a Groq key for chat. Local memory commands work without one.")
     if not check_rate_limit(request.remote_addr or "unknown"):
         return jsonify(error="Please wait a moment before sending another chat message."), 429
+
+    if config.SL08:
+        from echo_app.sl08 import respond
+        return respond(session_id, message, api_key)
 
     epoch, facts = config.echo_memory.snapshot(message, budget=config.CHAT_FACT_BUDGET)
     session = get_or_create_session(session_id, epoch)
@@ -192,6 +200,8 @@ def reset():
     if not isinstance(data, dict):
         return jsonify({"error": "Send a JSON object."}), 400
     session_id = data.get("session_id")
+    if config.SL08 and (not isinstance(session_id, str) or not 1 <= len(session_id) <= 200):
+        raise MemoryInput("Invalid session.")
     if session_id:
         reset_session(session_id)
     return jsonify({"ok": True})
@@ -246,6 +256,9 @@ def clear_local_memory():
     json_object()
     config.echo_memory.clear()
     clear_histories()
+    if config.SL08:
+        from echo_app.sl08 import context
+        context.clear_all()
     return jsonify({
         "ok": True,
         "message": "Echo's local memory and dream notes were cleared.",

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Modified for the optional Sophrometis Light preview.
 """Settings, the data folder and the memory store that every module shares."""
 import os
 import sys
@@ -44,6 +45,9 @@ def memory_directory():
     return base / "echo-mistik"
 
 
+SL08 = os.environ.get("ECHO_SOPHROMETIS_LIGHT") == "1"
+if SL08 and not os.environ.get("ECHO_DATA_DIR"):
+    raise RuntimeError("Sophrometis Light requires a separate ECHO_DATA_DIR")
 DATA_DIR = memory_directory()
 
 echo_memory = MnemaLight(DATA_DIR)

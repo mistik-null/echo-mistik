@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add an optional Sophrometis Light chat path with selective retrieval, bounded review, context invalidation and loopback tests. See [the preview guide](SOPHROMETIS.md).
+
 - Echo recognises more ways to ask for a memory change, with or without “please”, “can you” or “could you” and a final “.”, “!” or “?”. Examples: “Please forget my street.”, “I don’t want you to remember my street any more. Forget it.”, “Correction: my street is Oak now”, “I was wrong, my street is Oak” and “Remember that my trip was in May”. Previously some of these reached the model, which could promise to forget and then repeat the value.
 - If you ask to forget something that was never saved but that you mentioned as “my … is …” in this chat, the chat context is cleared, so the value is not sent to the model again. The reply says that nothing was saved. A correction of something that was never saved is ordinary chat and clears nothing. Ordinary chat still saves nothing.
 - A final “!” or “?” and a final “, please” are no longer saved as part of a value given in words. Slash commands keep the exact text.

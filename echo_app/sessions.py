@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Modified for the optional Sophrometis Light preview.
 """Chat sessions held in memory, context resets and the rate limit."""
 import re
 import threading
@@ -31,6 +32,9 @@ def get_or_create_session(session_id, epoch):
         expired = [sid for sid, item in sessions.items() if item["last_activity"] < cutoff]
         for sid in expired:
             del sessions[sid]
+            if config.SL08:
+                from echo_app.sl08 import context, identity
+                context.reset(identity(sid))
         session = sessions.get(session_id)
         if session and session["epoch"] > epoch:
             raise MemoryConflict("Memory changed. Please send your question again.")
@@ -50,12 +54,18 @@ def said_in_chat(session_id, topic):
     """Whether the user wrote "my <topic> is ..." in the messages this session still holds."""
     words = r"\s+".join(re.escape(word) for word in topic.split())
     statement = re.compile(rf"\bmy\s+{words}\s+(?:is|are|was|were)\s+\S", flags=re.IGNORECASE)
+    if config.SL08:
+        from echo_app.sl08 import context, identity
+        return context.contains(identity(session_id), statement)
     with sessions_lock:
         session = sessions.get(session_id)
         return bool(session) and any(statement.search(text) for text in session["user_messages"])
 
 
 def reset_session(session_id):
+    if config.SL08:
+        from echo_app.sl08 import context, identity
+        context.reset(identity(session_id))
     with sessions_lock:
         session = sessions.get(session_id)
         if session:

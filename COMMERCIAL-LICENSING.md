@@ -4,7 +4,7 @@
 
 Copyright 2026 Anonimos Web
 
-The Echo software, including `echo.py`, the `echo_app` package with its UI and SVG fallback, the Mnema Light SQLite implementation (`mnema_light.py`), its dashboard (`echo_app/web/memory.html`), the dependency list, build scripts, tests and accompanying plain-text guides, is licensed under the [Apache License, Version 2.0](LICENSE). You may use it commercially under those terms. A separate commercial agreement is unnecessary for that software. Retain the license, applicable notices and change notices as required by the license.
+The Echo software, including `echo.py`, the `echo_app` package with its UI and SVG fallback, the Mnema Light SQLite implementation (`mnema_light.py`), its dashboard (`echo_app/web/memory.html`), the Sophrometis Light preview, the dependency list, build scripts, tests and accompanying plain-text guides, is licensed under the [Apache License, Version 2.0](LICENSE). You may use it commercially under those terms. A separate commercial agreement is unnecessary for that software. Retain the license, applicable notices and change notices as required by the license.
 
 ## Separate media and reports
 

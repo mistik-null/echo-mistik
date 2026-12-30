@@ -8,6 +8,10 @@ Echo is a small Python web app for chatting with a companion that remembers info
 <p align="center"><img src="assets/echo-demo.gif" width="760" alt="Echo is asked to invent a memory and the app notes that nothing supports it. Then a fact is saved, corrected, recalled and forgotten."></p>
 <p align="center"><sub>Asked to invent a memory, Echo does. The app notes that nothing supports it. Recorded in the real app, replaying a reply from an earlier Groq session.</sub></p>
 
+## Optional Sophrometis Light preview
+
+The [preview guide](SOPHROMETIS.md) covers setup, memory selection, provider costs, tests and rollback. This feature is off by default.
+
 ## License
 
 The [Apache License 2.0](LICENSE) covers Echo and Mnema Light, including the SQLite implementation in `mnema_light.py`, the memory dashboard and their tests. The [NOTICE](NOTICE) credits the original project.
@@ -128,7 +132,7 @@ With the dependencies installed, run the following in the extracted folder
 
 The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents, memory claim notes, the daily limit message, local request checks and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
 
-The builder creates `dist/Echo_Mnema_Light_0.4.0.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
+The builder creates `dist/Echo_Mnema_Light_0.4.0_SL_0.8.1_preview.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
 
 ## Live test with the real model
 
