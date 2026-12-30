@@ -180,8 +180,11 @@ class MnemaLight:
         row = self.lookup(label)
         return row if row and row["value"] is not None else None
 
-    def snapshot(self, question, limit=12):
-        """Read one consistent view: matching facts first, then the most recent, up to the limit."""
+    def snapshot(self, question, limit=None, budget=None):
+        """Read one consistent view: matching facts first, then the most recent.
+        The limit is a number of facts. The budget is a number of characters in keys and values;
+        a fact that does not fit is skipped, so that shorter ones after it can still be included.
+        """
         words = tokens(question)
         with self.transaction() as db:
             epoch = self._epoch(db)
@@ -190,7 +193,15 @@ class MnemaLight:
                 score = 4 * len(words & tokens(row["label"])) + len(words & tokens(row["value"]))
                 ranked.append((score, row["revision"], row["label"], row["value"]))
         ranked.sort(reverse=True)
-        return epoch, [{"key": label, "value": value} for _, _, label, value in ranked[:limit]]
+        facts = []
+        for _, _, label, value in ranked[:limit]:
+            if budget is not None:
+                size = len(label) + len(value)
+                if size > budget:
+                    continue
+                budget -= size
+            facts.append({"key": label, "value": value})
+        return epoch, facts
 
     def change(self, action, label, value=None, expected=None, proposal_id=None):
         label = clean(label, 80, "key")

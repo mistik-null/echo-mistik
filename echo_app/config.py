@@ -16,7 +16,9 @@ PORT = 5000
 BACKGROUND_COGNITION_MIN_MESSAGES = 6
 MEMORY_EXTRACTION_COOLDOWN_SECONDS = 300
 DREAM_COOLDOWN_SECONDS = 3600
+CHAT_FACT_BUDGET = 4000  # Characters of keys and values sent with each chat message.
 MAX_CLAIM_CHECKS = 2
+JUDGE_FACT_LIMIT = 12
 CLAIM_CHECK_TIMEOUT_SECONDS = 6
 JUDGE_MESSAGE_LIMIT = 6  # Mistikguard's judge reads only this many recent messages.
 

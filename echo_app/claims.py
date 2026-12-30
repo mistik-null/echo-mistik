@@ -32,7 +32,7 @@ def find_unsupported_claims(api_key, reply, user_messages, epoch):
             return []
         client = provider.groq_client(api_key, timeout=config.CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
         for claim in flagged:
-            current, relevant = config.echo_memory.snapshot(claim["sentence"])
+            current, relevant = config.echo_memory.snapshot(claim["sentence"], limit=config.JUDGE_FACT_LIMIT)
             if current != epoch:
                 break  # The caller discards this reply, so do not send anything more.
             result = judge_claim_detailed(client, config.GROQ_MODEL, claim["sentence"],

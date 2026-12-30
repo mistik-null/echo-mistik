@@ -29,13 +29,14 @@ class LightMemoryTests(unittest.TestCase):
         for i in range(1, 25):
             self.store.change("remember", f"convention {i:02}", f"value {i:02}")
         self.assertEqual(len(self.store.entries()), 24)
-        _, recent = self.store.snapshot("What do you remember?")
-        self.assertEqual([r["key"] for r in recent], [f"convention {i:02}" for i in range(24,12,-1)])
+        newest_first = [f"convention {i:02}" for i in range(24, 0, -1)]
+        _, recent = self.store.snapshot("What do you remember?", budget=4000)
+        self.assertEqual([r["key"] for r in recent], newest_first)
         for i in (1, 19, 24):
-            _, rows = self.store.snapshot(f"Explain convention {i:02}.")
+            _, rows = self.store.snapshot(f"Explain convention {i:02}.", budget=4000)
             self.assertEqual(rows[0]["key"], f"convention {i:02}")
-        _, unrelated = self.store.snapshot("Berlin weather")
-        self.assertEqual([r["key"] for r in unrelated], [f"convention {i:02}" for i in range(24,12,-1)])
+        _, unrelated = self.store.snapshot("Berlin weather", budget=4000)
+        self.assertEqual([r["key"] for r in unrelated], newest_first)
 
     def test_small_store_supplies_every_fact_with_relevant_ones_first(self):
         for i in range(1, 13):
@@ -47,12 +48,31 @@ class LightMemoryTests(unittest.TestCase):
         self.assertEqual(rows[0]["key"], "convention 03")
         self.assertEqual({r["key"] for r in rows}, {f"convention {i:02}" for i in range(1, 13)})
 
-    def test_large_store_fills_unused_slots_with_recent_facts(self):
+    def test_fact_limit_keeps_matching_facts_then_the_most_recent(self):
         self.store.change("remember", "allergy", "peanuts")
         for i in range(1, 21):
             self.store.change("remember", f"convention {i:02}", f"value {i:02}")
-        _, rows = self.store.snapshot("Does my allergy matter here?")
+        _, rows = self.store.snapshot("Does my allergy matter here?", limit=12)
         self.assertEqual([r["key"] for r in rows], ["allergy"] + [f"convention {i:02}" for i in range(20, 9, -1)])
+
+    def test_budget_keeps_matching_facts_then_the_most_recent(self):
+        self.store.change("remember", "allergy", "peanuts")  # 14 characters
+        for i in range(1, 6):
+            self.store.change("remember", f"topic {i}", "x" * 13)  # 20 characters each
+        _, rows = self.store.snapshot("Does my allergy matter here?", budget=54)
+        self.assertEqual([r["key"] for r in rows], ["allergy", "topic 5", "topic 4"])
+
+    def test_budget_counts_the_characters_of_keys_and_values_exactly(self):
+        self.store.change("remember", "city", "Αθήνα")  # 9 characters, more bytes
+        self.assertEqual(len(self.store.snapshot("Hello", budget=9)[1]), 1)
+        self.assertEqual(self.store.snapshot("Hello", budget=8)[1], [])
+
+    def test_fact_that_does_not_fit_leaves_room_for_a_shorter_older_one(self):
+        self.store.change("remember", "allergy", "peanuts")
+        self.store.change("remember", "essay", "x" * 100)
+        self.store.change("remember", "name", "Ada")
+        _, rows = self.store.snapshot("Hello", budget=30)
+        self.assertEqual([r["key"] for r in rows], ["name", "allergy"])
 
     def test_correction_is_single_current_value_and_duplicate_is_idempotent(self):
         first = self.store.change("remember", " Editor ", "Vim")

@@ -236,6 +236,20 @@ class EchoMemoryRoutes(RouteFixture):
                 self.assertIn("peanuts", sent)
                 self.assertIn("Ada", sent)
 
+    def test_chat_supplies_an_old_unmatched_fact_among_more_than_twelve(self):
+        self.chat("/remember allergy = penicillin")
+        for i in range(20):
+            self.chat(f"/remember convention {i:02} = value {i:02}")
+        response = self.chat("Which antibiotics should I avoid?", paid=True).json
+        self.assertEqual(len(response["supplied_keys"]), 21)
+        self.assertIn("penicillin", json.dumps(self.create.call_args.kwargs["messages"]))
+
+    def test_chat_supplies_at_most_4000_characters_of_facts(self):
+        for i in range(21):
+            self.chat(f"/remember convention {i:02} = " + "x" * 187)  # 200 characters each
+        response = self.chat("Hello", paid=True).json
+        self.assertEqual(response["supplied_keys"], [f"convention {i:02}" for i in range(20, 0, -1)])
+
     def test_chat_reports_the_keys_supplied_to_the_model(self):
         self.assertEqual(self.chat("Hello", paid=True).json["supplied_keys"], [])
         self.chat("/remember name = Ada")
@@ -256,6 +270,29 @@ class EchoMemoryRoutes(RouteFixture):
         self.assertIn("Use supplied confirmed facts when relevant.", prompt)
         self.assertIn("neither supplied nor in this conversation, say there is no confirmed memory of it", prompt)
         self.assertIn("Do not cite key names in replies.", prompt)
+
+    def test_system_prompt_forbids_promises_to_save_and_says_how(self):
+        self.chat("Hello", paid=True)
+        prompt = self.create.call_args.kwargs["messages"][0]["content"]
+        self.assertIn("You cannot save, correct or delete facts yourself", prompt)
+        self.assertIn("Never say or imply that you noted, saved or will remember something", prompt)
+        self.assertIn('"Remember that my <topic> is <value>" or /remember <topic> = <value>', prompt)
+        self.assertIn("Only when the user shares or asks about a personal fact that is missing", prompt)
+        self.assertNotIn("Offer /remember for durable changes", prompt)
+        self.assertNotIn("after a local receipt", prompt)
+        self.assertNotIn("You now have a small local long-term memory", prompt)
+
+    def test_both_ways_to_save_from_the_system_prompt_work(self):
+        for number, text in enumerate(("Remember that my <topic> is <value>", "/remember <topic> = <value>")):
+            with self.subTest(text=text):
+                self.chat(text.replace("<topic>", f"city {number}").replace("<value>", "Porto"))
+                self.assertEqual(self.store.recall(f"city {number}")["value"], "Porto")
+
+    def test_guide_describes_the_fact_budget_and_how_to_save(self):
+        page = " ".join(self.client.get("/").get_data(as_text=True).split())
+        self.assertIn("up to 4000 characters of confirmed facts", page)
+        self.assertIn("Echo cannot save facts from ordinary chat", page)
+        self.assertNotIn("up to 12 confirmed local facts", page)
 
     def test_panel_has_no_invented_progress_or_person_model(self):
         cognition = self.chat("Please fix this code", paid=True).json["cognition"]
@@ -390,10 +427,10 @@ class MemoryClaimNotes(RouteFixture):
         self.assertEqual(self.ask(), [])
         self.assertEqual(self.judged, [])
 
-    def test_local_check_reads_every_fact_beyond_the_twelve_supplied(self):
+    def test_local_check_reads_every_fact_beyond_those_supplied(self):
         self.chat("/remember sister = Olia")
         for i in range(20):
-            self.chat(f"/remember convention {i:02} = value {i:02}")
+            self.chat(f"/remember convention {i:02} = " + "x" * 187)  # 200 characters each
         self.assertEqual(self.ask("Good morning"), [])
         supplied = json.dumps(self.create.call_args.kwargs["messages"])
         self.assertNotIn("sister", supplied)

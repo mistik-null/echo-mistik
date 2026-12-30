@@ -52,9 +52,10 @@ Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory comman
 - A correction commits one replacement in SQLite. The dashboard checks the revision you edited, so a second open tab cannot silently overwrite a newer decision.
 - Forgetting clears the stored value and keeps a key tombstone. Explicitly remembering the key again restores it. A suggested fact cannot restore a forgotten key.
 - History records the action, source, time and preceding revision. It omits previous values.
-- Ordinary chat supplies up to 12 confirmed facts to the model with every message. With 12 or fewer saved facts, all of them are supplied, including facts unrelated to the message. Above 12, facts that share words with the message come first and the most recent facts fill the remaining places.
+- Ordinary chat saves no facts, and Echo cannot save, correct or delete one herself. To save a fact, type “Remember that my \<topic\> is \<value\>” or **/remember \<topic\> = \<value\>**. The system prompt tells Echo never to claim that she noted or saved something, and to explain these commands when you share or ask about a personal fact that is missing. This is an instruction to the model, not a guarantee.
+- Ordinary chat supplies confirmed facts to the model with every message, up to 4000 characters of keys and values. If all your facts fit, all of them are supplied, including facts unrelated to the message. Otherwise facts that share words with the message come first, then the most recent. A fact that no longer fits is skipped, and shorter ones after it can still be included.
 - The chat lists the supplied keys under each model reply as “Facts available for this reply”. Echo cannot tell whether the model used them.
-- With more than 12 facts, the model may say it has no confirmed memory of a fact that is saved but was not supplied. **/recall** and **/memories** read the whole store.
+- When your facts exceed 4000 characters, the model may say it has no confirmed memory of a fact that is saved but was not supplied. **/recall** and **/memories** read the whole store.
 - Exact key lookup reads the entire store and returns the saved value directly.
 - Groq can propose candidate memories from recent user messages. The review queue lets you name or edit each candidate and confirm or dismiss it. An explicit confirmation makes it eligible for chat. Dismissing a suggestion suppresses repeats of the same key and value.
 - Changing confirmed memory starts a fresh model context for existing chats. This prevents a corrected or forgotten value from returning through earlier turns. The existing browser transcript stays visible, and a notice in the chat says that the context was reset. Replies and background writes that are still running across a memory change are discarded when stale.
@@ -91,7 +92,7 @@ Use the same folder for subsequent runs. On the first launch against a folder, t
 
 Individual edits and forget operations affect the live store. Original JSON files, earlier transcripts, backups and any data already sent to Groq may still contain previous values. The **Clear local memory** button explicitly clears the active store and removes old Echo JSON files in that selected data folder. Use a copy when testing.
 
-SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and up to 12 confirmed facts. This is more than in the original 0.3.0 release, which sent only facts that matched the message. A saved allergy or name, for example, now goes to Groq even when you ask about something else. When a reply contains an unmatched memory claim, Groq also receives up to 2 of its sentences, each with all your messages since the chat’s context last started and up to 12 confirmed facts. Do not confirm facts that you do not want to send. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
+SQLite stores this data locally in ordinary files. During model-backed chat, Groq receives the current message, recent conversation and up to 4000 characters of confirmed facts (keys and values). This is more than in 0.4.0, which sent at most 12 facts, and in the original 0.3.0 release, which sent only facts that matched the message. More facts also use more of your Groq token limits. A saved allergy or name, for example, now goes to Groq even when you ask about something else. When a reply contains an unmatched memory claim, Groq also receives up to 2 of its sentences, each with all your messages since the chat’s context last started and at most 12 confirmed facts. Do not confirm facts that you do not want to send. Background suggestion and journal requests also use Groq. The memory page, slash commands and exact recalled answers run locally. Keep separate data folders for different people.
 
 ## Code structure
 
@@ -117,6 +118,22 @@ With the dependencies installed, run the following in the extracted folder
 The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents, memory claim notes, local request checks and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
 
 The builder creates `dist/Echo_Mnema_Light_0.4.0.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
+
+## Live test with the real model
+
+`evals/live_eval.py` checks how Echo behaves with the real Groq model: whether she uses saved facts, invents missing ones, respects corrections, is honest about saving, and whether the notes about unsupported memories are right. It is separate from the unit tests and is in the repository, not in the source ZIP.
+
+    .venv/bin/python evals/live_eval.py
+
+On Windows run
+
+    .venv\Scripts\python evals\live_eval.py
+
+- It needs your Groq key and uses your Groq limits. It reads **GROQ_API_KEY** or asks for the key, and does not save it.
+- Each case uses its own temporary memory. Your real Echo memory is not opened.
+- If it stops, for example at Groq’s daily limit, run the same command to continue. Add **--fresh** to start again, for example after changing the code or the prompt.
+- Answers are written to `evals/results/live.md` and `evals/results/live.json`. Git ignores this folder.
+- The checks are simple text rules and model replies vary, so read the failed answers before drawing conclusions.
 
 ## Echo and Mistik
 
