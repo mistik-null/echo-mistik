@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Chat sessions held in memory, context resets and the rate limit."""
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -43,6 +44,15 @@ def get_or_create_session(session_id, epoch):
             sessions[session_id] = session
         session["last_activity"] = now
         return session
+
+
+def said_in_chat(session_id, topic):
+    """Whether the user wrote "my <topic> is ..." in the messages this session still holds."""
+    words = r"\s+".join(re.escape(word) for word in topic.split())
+    statement = re.compile(rf"\bmy\s+{words}\s+(?:is|are|was|were)\s+\S", flags=re.IGNORECASE)
+    with sessions_lock:
+        session = sessions.get(session_id)
+        return bool(session) and any(statement.search(text) for text in session["user_messages"])
 
 
 def reset_session(session_id):

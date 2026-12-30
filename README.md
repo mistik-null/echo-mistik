@@ -44,7 +44,17 @@ Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory comman
 3. Restart Echo and type **/recall editor**. The result is **editor = Kate**.
 4. Type **/forget editor** and ask again. Echo reports that it has no confirmed memory for that key.
 
-**/memories** lists all current entries. Echo also understands explicit phrases such as “Remember that my editor is Vim”, “Update my editor to Kate”, “What is my editor?” and “Forget my editor”. These phrases must say “my”. Sentences about “the” or “our” something, and requests about a key that was never saved, go to the model as ordinary chat. Use the same key for the same topic. Different keys can represent different meanings. The store does not try to reconcile arbitrary paraphrases automatically.
+**/memories** lists all current entries. Echo also understands explicit phrases such as “Remember that my editor is Vim”, “Update my editor to Kate”, “What is my editor?” and “Forget my editor”. These phrases must say “my”. Sentences about “the” or “our” something go to the model as ordinary chat, and so do requests about a key that you neither saved nor mentioned in this chat. Use the same key for the same topic. Different keys can represent different meanings. The store does not try to reconcile arbitrary paraphrases automatically.
+
+You can also ask in these ways, with or without “please”, “can you” or “could you”, and with a final “.”, “!” or “?”
+
+- **Remember:** “Remember that my trip was in May”
+- **Correct:** “Correction: my editor is Kate now”, “I was wrong, my editor is Kate”, “Change my editor to Kate”
+- **Forget:** “I don’t want you to remember my editor any more”, also followed by “Forget it.”
+
+The request must be the whole message. “Forget my editor, let’s talk about music” goes to the model and changes nothing.
+
+If you ask Echo to forget or correct something that was never saved, but you wrote “my \<topic\> is …” with the same topic earlier in this chat, the app clears the chat context and any suggestion with that name. It tells you that nothing was saved and that the earlier messages are no longer sent to the model. The whole earlier chat is cleared, not just that value. “I live on Elm Street” is not recognised as a statement about “my street”.
 
 ## How decisions work
 
@@ -61,6 +71,7 @@ Open <http://127.0.0.1:5000>. Choose **Manage memories** or type a memory comman
 - Changing confirmed memory starts a fresh model context for existing chats. This prevents a corrected or forgotten value from returning through earlier turns. The existing browser transcript stays visible, and a notice in the chat says that the context was reset. Replies and background writes that are still running across a memory change are discarded when stale.
 - The mood and topic panel is a simple keyword estimate. It does not show the model’s reasoning or affect replies.
 - The dream journal remains available to read. Dreams, unreviewed suggestions and old summaries are excluded from factual recall.
+- When Groq’s daily token limit is reached, the chat says so and shows when to try again, if Groq gives a time. Memory commands still work.
 - General model replies can still make mistakes. **/recall** gives the authoritative result for a named key.
 
 ## Notes about unsupported memories
@@ -105,7 +116,7 @@ SQLite stores this data locally in ordinary files. During model-backed chat, Gro
 - `claims.py`: the Mistikguard check
 - `background.py`: memory suggestions and the dream journal
 - `estimate.py`: the keyword estimate of mood and topic
-- `provider.py`: the Groq client
+- `provider.py`: the Groq client and its daily limit message
 - `routes.py`: the Flask app and its routes
 - `web/`: the chat page, the memory page and the SVG portrait. `routes.py` inserts `chat.css` and `chat.js` into `chat.html`.
 
@@ -115,7 +126,7 @@ With the dependencies installed, run the following in the extracted folder
 
     python -m unittest discover -v
 
-The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents, memory claim notes, local request checks and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
+The tests use temporary data and a simulated chat provider. They cover restarts, corrections, forgetting, migration, competing edits, stale background jobs, prompt contents, memory claim notes, the daily limit message, local request checks and release packaging. For a reproducible code-only ZIP, run **python build_source.py** in a clean output folder (the builder writes **dist/** and refuses to overwrite an existing archive).
 
 The builder creates `dist/Echo_Mnema_Light_0.4.0.zip` with the software license and notices. GitHub’s **Code → Download ZIP** also includes the separately licensed media and architecture reports. Contributors can use the [upload checklist](https://github.com/mistik-null/echo-mistik/blob/main/UPLOAD-SAFETY-CHECKLIST.md).
 

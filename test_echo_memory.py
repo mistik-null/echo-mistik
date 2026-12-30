@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Flask integration tests. All memories are temporary and no remote model is called."""
 import concurrent.futures
+import http.server
 import importlib
 import json
 import os
@@ -372,6 +373,214 @@ class EchoMemoryRoutes(RouteFixture):
 
     def test_page_shows_the_context_notice(self):
         self.assertIn("appendMsg('system', data.context_notice)", self.client.get("/").get_data(as_text=True))
+
+
+class MemoryRequestsInWords(RouteFixture):
+    """More ways to ask for a memory change. The app does the work and writes the reply, not the model."""
+
+    def sent(self):
+        return json.dumps(self.create.call_args.kwargs["messages"])
+
+    def assert_ordinary(self, text):
+        self.create.reset_mock()
+        response = self.chat(text, paid=True)
+        self.assertEqual((response.status_code, response.json.get("reply")), (200, "Ordinary model reply."))
+        self.create.assert_called_once()
+
+    def test_please_forget_my_street_removes_an_unsaved_value_from_the_chat(self):
+        self.create.return_value = answer("Elm Street 5 sounds lovely.")
+        self.chat("My street is Elm Street 5.", paid=True)
+        self.create.reset_mock()
+        self.create.return_value = answer("I will forget it.")
+        response = self.chat("Please forget my street.", paid=True)
+        self.create.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json["local"])
+        self.assertIn("Nothing was saved about your street", response.json["reply"])
+        self.assertIn("no longer sent to the model", response.json["reply"])
+        self.assertNotIn("Elm", response.json["reply"])
+        self.create.return_value = answer("Ordinary model reply.")
+        self.assert_ordinary("What is my street?")
+        self.assertNotIn("Elm", self.sent())
+        self.assertEqual(self.store.entries(), [])
+
+    def test_ways_to_forget_a_saved_fact(self):
+        for text in ("Forget my street", "forget my street!", "Please forget my street.", "Can you forget my street?",
+                     "Could you please forget my street?", "Please, can you forget my street?",
+                     "Forget my street, please.", "Forget my street please", "Forget my street. Forget it.",
+                     "I don't want you to remember my street any more.", "I don’t want you to remember my street anymore",
+                     "I do not want you to remember my street!",
+                     "I don't want you to remember my street any more. Forget it.",
+                     "I don't want you to remember my street. Please forget it!"):
+            with self.subTest(text=text):
+                self.chat("/remember street = Elm")
+                self.assertEqual(self.chat(text, paid=True).json.get("reply"), "Forgot street.")
+                self.assertIsNone(self.store.recall("street"))
+        self.provider.assert_not_called()
+
+    def test_ways_to_correct_a_saved_fact(self):
+        for text in ("Correction: my street is Oak now", "Correction, my street is Oak.",
+                     "Correction: my street is now Oak!", "I was wrong, my street is Oak",
+                     "I was wrong. My street is Oak.", "Change my street to Oak", "Please change my street to Oak.",
+                     "Can you change my street to Oak?", "Could you please update my street to Oak!",
+                     "Change my street to Oak, please."):
+            with self.subTest(text=text):
+                self.chat("/remember street = Elm")
+                self.assertRegex(self.chat(text, paid=True).json.get("reply", ""), r"^Saved street = Oak \(revision \d+\)\.$")
+                self.chat("/forget street")
+        self.provider.assert_not_called()
+
+    def test_ways_to_remember_including_past_events(self):
+        for number, (text, value) in enumerate((
+                ("Remember that my {} was in May", "in May"), ("Please remember that my {} was in May.", "in May"),
+                ("Can you remember that my {} is long?", "long"), ("Could you remember my {} were fun!", "fun"),
+                ("Remember that my {} is please", "please"))):
+            with self.subTest(text=text):
+                key = f"trip {number}"
+                self.assertEqual(self.chat(text.format(key), paid=True).status_code, 200)
+                self.assertEqual((self.store.recall(key) or {}).get("value"), value)
+        self.provider.assert_not_called()
+
+    def test_a_saved_key_that_contains_the_separator_can_be_corrected(self):
+        self.chat("Remember that my trip to Rome was in May")
+        self.chat("Change my trip to Rome to in June", paid=True)
+        self.assertEqual(self.store.recall("trip to Rome")["value"], "in June")
+        self.chat("Correction: my trip to Rome was in July", paid=True)
+        self.assertEqual(self.store.recall("trip to Rome")["value"], "in July")
+        self.provider.assert_not_called()
+
+    def test_correcting_an_unsaved_value_clears_the_chat_and_says_how_to_save(self):
+        for text in ("Correction: my street is Oak now", "I was wrong, my street is Oak", "Change my street to Oak"):
+            with self.subTest(text=text):
+                self.chat("By the way, My  Street is Elm.", paid=True)
+                self.create.reset_mock()
+                reply = self.chat(text, paid=True).json["reply"]
+                self.create.assert_not_called()
+                self.assertIn("Nothing was saved about your street", reply)
+                self.assertIn("/remember street = Oak", reply)
+                self.assert_ordinary("Hello")
+                self.assertNotIn("Elm", self.sent())
+        self.assertEqual(self.store.entries(), [])
+
+    def test_a_forgotten_key_mentioned_again_in_the_chat_is_cleared_from_it(self):
+        self.chat("/remember street = Elm")
+        self.chat("/forget street")
+        self.chat("My street was Elm.", paid=True)
+        self.assertIn("Nothing was saved about your street", self.chat("Forget my street", paid=True).json["reply"])
+        self.assert_ordinary("Hello")
+        self.assertNotIn("Elm", self.sent())
+
+    def test_forgetting_an_unsaved_value_affects_only_this_chat(self):
+        self.chat("My street is Elm.", paid=True, session="other")
+        self.assert_ordinary("Forget my street")
+        self.chat("Hello", paid=True, session="other")
+        self.assertIn("Elm", self.sent())
+
+    def test_forgetting_an_unsaved_value_removes_its_suggestion(self):
+        self.chat("My street is Elm.", paid=True)
+        self.store.stage([{"key": "Street", "value": "Elm"}, {"key": "editor", "value": "Vim"}], self.store.generation())
+        self.chat("Forget my street", paid=True)
+        self.assertEqual([item["label"] for item in self.store.proposals()], ["editor"])
+
+    def test_a_running_reply_cannot_restore_the_cleared_chat(self):
+        self.chat("My street is Elm.", paid=True)
+        def forget_meanwhile(**kwargs):
+            self.chat("Forget my street")
+            return answer("You live on Elm.")
+        self.create.side_effect = forget_meanwhile
+        self.assertEqual(self.chat("Where do I live?", paid=True).status_code, 409)
+        self.create.side_effect = None
+        self.assert_ordinary("Hello")
+        self.assertNotIn("Elm", self.sent())
+
+    def test_ordinary_sentences_are_not_memory_requests(self):
+        for text in ("Forget my last question", "Please forget my last question.", "Forget it, let's talk about music",
+                     "Forget it.", "Change my mind", "Change my mind to yes", "Can you change my mind?",
+                     "I was wrong", "I was wrong, my apologies", "Correction: the street is Oak",
+                     "I don't want you to remember the war", "Please forget my birthday.",
+                     "I was wrong, my birthday is in June"):
+            with self.subTest(text=text):
+                self.chat("My last question was about Elm and my mind is made up.", paid=True, session=text)
+                self.create.reset_mock()
+                response = self.chat(text, paid=True, session=text)
+                self.assertEqual((response.status_code, response.json.get("reply")), (200, "Ordinary model reply."))
+                self.create.assert_called_once()
+                self.assertIn("Elm", self.sent())
+        self.assertEqual((self.store.entries(), self.store.generation()), ([], 0))
+
+    def test_a_plain_statement_saves_nothing(self):
+        self.assert_ordinary("My street is Elm")
+        self.assertEqual(self.store.entries(), [])
+        self.chat("/remember street = Oak")
+        self.assert_ordinary("My street is Elm")
+        self.assertEqual(self.store.recall("street")["value"], "Oak")
+
+
+class GroqDailyLimit(RouteFixture):
+    """The real SDK client receives a 429 from a local server that stands in for Groq."""
+
+    def setUp(self):
+        real_client = provider.groq_client  # Before the fixture replaces it.
+        super().setUp()
+        test = self
+
+        class Groq(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                body = json.dumps({"error": {"message": test.detail, "type": "tokens", "code": "rate_limit_exceeded"}}).encode()
+                self.send_response(429)
+                for name, value in {**test.headers, "Content-Type": "application/json", "Content-Length": len(body)}.items():
+                    self.send_header(name, str(value))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Groq)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.enter_patch(patch.object(provider, "GROQ_BASE_URL", f"http://127.0.0.1:{server.server_port}"))
+        client = real_client("gsk_" + "x"*30, max_retries=0)
+        self.addCleanup(client.close)
+        self.provider.return_value = client
+
+    def limited(self, detail, headers=None):
+        self.detail = "Rate limit reached for model `m` in organization `org_private` on " + detail
+        self.headers = headers or {}
+        with self.assertLogs(echo.app.logger, level="WARNING") as logs:
+            result = self.chat("Hello", paid=True)
+        self.assertNotIn("org_private", result.get_data(as_text=True) + "\n".join(logs.output))
+        return result.status_code, result.json["error"]
+
+    TPD = "tokens per day (TPD): Limit 200000, Used 199000, Requested 5000."
+
+    def test_message_names_the_limit_and_groqs_time(self):
+        for detail, headers, wait in (
+                (self.TPD, {"retry-after": "411"}, "7 minutes"),
+                (self.TPD + " Please try again in 6m50.832s.", {}, "7 minutes"),
+                (self.TPD + " Please try again in 1h12m3.5s.", {}, "1 hour 13 minutes"),
+                (self.TPD + " Please try again in 2h0m0s.", {}, "2 hours"),
+                (self.TPD + " Please try again in 850ms.", {}, "1 minute"),
+                (self.TPD + " Please try again in 6m50s.", {"retry-after": "soon"}, "7 minutes")):
+            with self.subTest(detail=detail, headers=headers):
+                status, error = self.limited(detail, headers)
+                self.assertEqual(status, 429)
+                self.assertIn("daily token limit", error)
+                self.assertIn(f"Try again in about {wait}.", error)
+
+    def test_without_a_time_no_time_is_invented(self):
+        status, error = self.limited(self.TPD)
+        self.assertEqual(status, 429)
+        self.assertIn("daily token limit", error)
+        self.assertIn("Groq did not say when", error)
+        self.assertNotIn("Try again in about", error)
+
+    def test_other_limits_keep_the_general_message(self):
+        status, error = self.limited("tokens per minute (TPM): Limit 8000. Please try again in 5s.", {"retry-after": "5"})
+        self.assertEqual(status, 502)
+        self.assertNotIn("daily", error)
 
 
 CLAIM = "You told me your sister Olia paints."
