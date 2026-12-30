@@ -6,12 +6,16 @@ import json
 import os
 import re
 import shutil
+import site
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+from build_source import FILES
 from mnema_light import MnemaLight
 
 
@@ -19,8 +23,15 @@ def setUpModule():
     tmp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(tmp.cleanup)
     with patch.dict(os.environ, {"ECHO_DATA_DIR":tmp.name}):
-        global echo
+        global background, claims, config, echo, keyword_estimate, provider, routes, sessions
         echo = importlib.import_module("echo")
+        background = importlib.import_module("echo_app.background")
+        claims = importlib.import_module("echo_app.claims")
+        config = importlib.import_module("echo_app.config")
+        keyword_estimate = importlib.import_module("echo_app.estimate")
+        provider = importlib.import_module("echo_app.provider")
+        routes = importlib.import_module("echo_app.routes")
+        sessions = importlib.import_module("echo_app.sessions")
 
 
 def answer(text):
@@ -36,14 +47,14 @@ class RouteFixture(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = MnemaLight(tmp.name)
-        self.enter_patch(patch.object(echo, "echo_memory", self.store))
-        self.worker = self.enter_patch(patch.object(echo, "schedule_background_cognition"))
-        self.provider = self.enter_patch(patch.object(echo, "groq_client"))
+        self.enter_patch(patch.object(config, "echo_memory", self.store))
+        self.worker = self.enter_patch(patch.object(routes, "schedule_background_cognition"))
+        self.provider = self.enter_patch(patch.object(provider, "groq_client"))
         self.create = self.provider.return_value.chat.completions.create
         self.create.return_value = answer("Ordinary model reply.")
-        with echo.sessions_lock:
-            echo.sessions.clear()
-        self.enter_patch(patch.object(echo, "check_rate_limit", return_value=True))
+        with sessions.sessions_lock:
+            sessions.sessions.clear()
+        self.enter_patch(patch.object(routes, "check_rate_limit", return_value=True))
         self.client = echo.app.test_client()
 
     def enter_patch(self, patcher):
@@ -108,7 +119,7 @@ class EchoMemoryRoutes(RouteFixture):
         model.chat.completions.create.return_value = answer(json.dumps(
             {"suggestions":[{"key":"editor","value":"Vim"}]}))
         history = [{"role":"user","content":"I like Vim."},{"role":"assistant","content":"I assume blue."}]*3
-        echo.suggest_memories(model,history,self.store.generation())
+        background.suggest_memories(model,history,self.store.generation())
         self.assertNotIn("I assume blue.", model.chat.completions.create.call_args.kwargs["messages"][-1]["content"])
         pending, = self.client.get("/api/memory").json["suggestions"]
         accepted = self.client.post("/api/memory", json={"action":"remember","key":"editor","value":"Vim","proposal_id":pending["id"]}).json["fact"]
@@ -164,7 +175,7 @@ class EchoMemoryRoutes(RouteFixture):
         self.assertEqual(self.store.dream_status()["dream_count"],0)
 
     def test_failed_save_is_not_reported_as_success(self):
-        with patch.object(self.store,"change",side_effect=echo.sqlite3.OperationalError("disk unavailable")):
+        with patch.object(self.store,"change",side_effect=routes.sqlite3.OperationalError("disk unavailable")):
             with self.assertLogs(echo.app.logger, level="ERROR"):
                 response = self.chat("/remember editor = Vim")
         self.assertEqual(response.status_code,503)
@@ -258,7 +269,7 @@ class EchoMemoryRoutes(RouteFixture):
 
     def test_keyword_estimate_matches_whole_words_only(self):
         def estimate(text):
-            result = echo.build_visible_cognition({"history": []}, text)
+            result = keyword_estimate.build_visible_cognition({"history": []}, text)
             return {k: result[k] for k in ("mode", "emotional_momentum", "narrative_threads")}
         neutral = estimate("")
         self.assertEqual(neutral["narrative_threads"], [])
@@ -364,7 +375,7 @@ class MemoryClaimNotes(RouteFixture):
         reply = "Good morning. " + CLAIM + " Shall we begin?"
         self.assertEqual(self.ask(reply=reply), [CLAIM])
         self.assertEqual(len(self.judged), 1)
-        self.assertEqual(self.judged[0]["model"], echo.GROQ_MODEL)
+        self.assertEqual(self.judged[0]["model"], config.GROQ_MODEL)
 
     def test_ordinary_reply_makes_no_extra_call(self):
         self.assertEqual(self.ask(reply="A queue is first in, first out."), [])
@@ -415,7 +426,7 @@ class MemoryClaimNotes(RouteFixture):
 
     def test_any_exception_in_the_check_returns_the_reply(self):
         for name in ("audit_reply", "judge_claim_detailed"):
-            with self.subTest(name=name), patch.object(echo, name, side_effect=ValueError("PrivateText")):
+            with self.subTest(name=name), patch.object(claims, name, side_effect=ValueError("PrivateText")):
                 with self.assertLogs(level="DEBUG") as logs:
                     self.assertEqual(self.ask(), [])
                 self.assertNotIn("PrivateText", "\n".join(logs.output))
@@ -474,8 +485,8 @@ class MemoryClaimNotes(RouteFixture):
 
     def test_judge_uses_the_users_key_a_short_timeout_and_no_client_retries(self):
         self.ask()
-        self.provider.assert_called_with("gsk_" + "x"*30, timeout=echo.CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
-        self.assertLessEqual(echo.CLAIM_CHECK_TIMEOUT_SECONDS, 10)
+        self.provider.assert_called_with("gsk_" + "x"*30, timeout=config.CLAIM_CHECK_TIMEOUT_SECONDS, max_retries=0)
+        self.assertLessEqual(config.CLAIM_CHECK_TIMEOUT_SECONDS, 10)
 
     def test_html_in_a_claim_is_returned_verbatim(self):
         claim = "You told me <img src=x onerror=alert(1)> is your sister."
@@ -540,9 +551,77 @@ class MemoryClaimNotes(RouteFixture):
 
 class GroqClientOptions(unittest.TestCase):
     def test_options_reach_the_client(self):
-        client = echo.groq_client("gsk_" + "x"*30, timeout=5, max_retries=0)
+        client = provider.groq_client("gsk_" + "x"*30, timeout=5, max_retries=0)
         self.addCleanup(client.close)
         self.assertEqual((client.timeout, client.max_retries), (5, 0))
+
+
+class InstalledFolder(unittest.TestCase):
+    """Runs a copy of the packaged files in a fresh process, without ECHO_DATA_DIR."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.user = Path(tmp.name).resolve() / "user"
+        self.folder = self.user.parent / "echo"
+        for name in FILES:
+            target = self.folder / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(__file__).parent / name, target)
+
+    def run_echo(self, expression, **extra):
+        # The home folder is temporary, so a failed lookup cannot open the real memory of whoever runs the tests.
+        env = dict(os.environ, HOME=str(self.user), XDG_DATA_HOME=str(self.user), LOCALAPPDATA=str(self.user),
+                   PYTHONUSERBASE=site.getuserbase(), **extra)
+        env.pop("ECHO_DATA_DIR", None)
+        code = "import json, echo; client = echo.app.test_client(); print(json.dumps(" + expression + "))"
+        result = subprocess.run([sys.executable, "-c", code], cwd=self.folder, env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_database_beside_echo_py_is_still_used(self):
+        MnemaLight(self.folder).change("remember", "editor", "Vim")
+        facts = self.run_echo("client.get('/api/memory').json['facts']")
+        self.assertEqual([(f["key"], f["value"]) for f in facts], [("editor", "Vim")])
+        self.assertFalse(self.user.exists())
+
+    def test_old_json_files_beside_echo_py_are_still_used(self):
+        for name, content, expected in (("echo_long_memory.json", {"facts": ["Likes Vim"]}, [1, 0]),
+                                        ("echo_dreams.json", {"thoughts": [{"text": "A quiet note"}]}, [0, 1])):
+            with self.subTest(name=name):
+                (self.folder / name).write_text(json.dumps(content), encoding="utf-8")
+                status = self.run_echo("client.get('/memory-status').json")
+                self.assertEqual([status["memory_status"]["pending_count"], status["dream_status"]["dream_count"]],
+                                 expected)
+                self.assertTrue((self.folder / "echo_mnema_light.sqlite3").is_file())
+                self.assertFalse(self.user.exists())
+                (self.folder / name).unlink()
+                (self.folder / "echo_mnema_light.sqlite3").unlink()
+
+    def test_database_inside_echo_app_is_ignored(self):
+        MnemaLight(self.folder / "echo_app").change("remember", "editor", "Vim")
+        self.assertEqual(self.run_echo("client.get('/api/memory').json['facts']"), [])
+        self.assertFalse((self.folder / "echo_mnema_light.sqlite3").exists())
+        self.assertTrue(self.user.exists())
+
+    def test_images_beside_echo_py_are_served_with_svg_fallback(self):
+        types = "[client.get(p).mimetype for p in ('/echo-image', '/echo-gif', '/face')]"
+        self.assertEqual(self.run_echo(types), ["image/svg+xml"] * 3)
+        (self.folder / "echo.jpg").write_bytes(b"jpg")
+        self.assertEqual(self.run_echo(types), ["image/jpeg", "image/jpeg", "image/svg+xml"])
+        (self.folder / "echo.gif").write_bytes(b"gif")
+        self.assertEqual(self.run_echo("[client.get(p).get_data(as_text=True) for p in ('/echo-image', '/echo-gif')]"),
+                         ["jpg", "gif"])
+
+    def test_model_name_is_filled_in_and_escaped(self):
+        page = self.run_echo("client.get('/').get_data(as_text=True)", ECHO_GROQ_MODEL="""a<b>&"c'""")
+        self.assertEqual(page.count("a&lt;b&gt;&amp;&quot;c&#x27;"), 2)
+        self.assertNotIn("a<b>", page)
+        self.assertNotIn("__ECHO_", page)
+
+    def test_page_script_turns_newlines_into_breaks(self):
+        self.assertIn(r"replace(/\n/g, '<br>')", self.run_echo("client.get('/').get_data(as_text=True)"))
 
 
 if __name__ == "__main__":

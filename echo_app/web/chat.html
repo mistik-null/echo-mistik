@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Echo — Ethereal</title>
+<style>
+__ECHO_CSS__</style>
+</head>
+<body>
+<div class="top-bar">
+  <span class="brand">ECHO</span>
+  <span class="brand-sub">// the public echo of Mistik //</span>
+  <a href="/memory" class="memory-link" target="_blank" rel="noopener">Manage memories</a>
+</div>
+
+<div class="main-grid">
+  <div class="panel">
+    <div class="panel-title">⟨ presence ⟩</div>
+    <div style="text-align:center; margin:16px 0;">
+      <img id="echoFace" src="/echo-image" style="width:170px; height:170px; border-radius:50%; object-fit:cover; border:2px solid #cc00ff; box-shadow:0 0 30px rgba(204,0,255,0.7), 0 0 60px rgba(204,0,255,0.3); transition: box-shadow 0.3s ease;">
+    </div>
+    <div style="text-align:center; color:#bd93f9; font-size:11px; font-style:italic;">Mistik's values · simplified presence</div>
+    <div class="lineage-card">
+      Echo is not separate from Mistik's philosophy.<br>
+      She is the lighter public form: the same ethical spine, now with small local memory and quiet reflective dreams.
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">⟨ conversation ⟩</div>
+    <div class="chat-area" id="chat">
+      <div class="msg-system">Echo is ready — the simple public echo of Mistik.<br>Try /remember editor = Vim. A Groq key enables chat.</div>
+    </div>
+    <div id="chatInputRow" class="input-row">
+      <input id="msgInput" class="msg-input" type="text" placeholder="talk to echo..." autocomplete="off" />
+      <button id="sendBtn" type="button" class="send-btn">SEND</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">⟨ status ⟩</div>
+    <div class="stat-row"><span class="stat-label">status</span><span class="stat-value">online</span></div>
+    <div class="stat-row"><span class="stat-label">backend</span><span class="stat-value">__ECHO_MODEL__</span></div>
+
+    <div style="margin:10px 0;">
+      <input
+        type="text"
+        id="apikey"
+        class="msg-input api-key-input"
+        placeholder="gsk_..."
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        data-lpignore="true"
+        data-1p-ignore="true"
+        style="width:100%; padding:8px 10px;"
+      >
+      <button id="openKeyGuideBtn" type="button" class="guide-btn">How to get a free Groq key</button>
+      <div class="guide-hint">Groq processes ordinary chat and background suggestions. Memory controls work locally.</div>
+    </div>
+
+    <div class="voice-control-row">
+      <div>
+        <label style="font-size:9px; color:#7a5aaa;">🔊 Voice</label>
+        <input type="checkbox" id="voiceToggle" checked style="accent-color:#cc00ff; margin-left:6px;">
+      </div>
+      <button id="stopVoiceBtn" type="button" class="stop-voice-btn">STOP VOICE</button>
+    </div>
+
+    <div class="memory-console">
+      <div class="memory-console-title">LOCAL MEMORY</div>
+      <div class="memory-stat-row"><span>sessions</span><b id="memorySessions">0</b></div>
+      <div class="memory-stat-row"><span>facts</span><b id="memoryFacts">0</b></div>
+      <div class="memory-stat-row"><span>dream notes</span><b id="memoryDreams">0</b></div>
+      <div id="memorySummary" class="memory-summary">Echo's memory is still forming.</div>
+      <div id="dreamPreview" class="dream-preview">No dream note yet.</div>
+      <button id="clearMemoryBtn" type="button" class="memory-clear-btn">Clear local memory</button>
+    </div>
+
+    <div class="thinking-window">
+      <div class="thinking-header">MOOD AND TOPIC</div>
+      <div class="mini-text">Simple keyword estimate from recent messages. It is not the model's reasoning and does not affect replies.</div>
+      <div class="thinking-row"><span>keyword category</span><b id="thinkMode">quiet attention</b></div>
+      <div class="thinking-section-title">mood estimate</div>
+      <div id="emotionBars"></div>
+      <div class="thinking-section-title">topic estimate</div>
+      <div id="threads" class="mini-text">No topic keywords found.</div>
+    </div>
+  </div>
+</div>
+
+<div class="bottom-bar">
+  <span>echo • Mistik lineage • ethereal • open source</span>
+  <span>berlin 2026</span>
+</div>
+
+<div id="keyGuideOverlay" class="key-guide-overlay" aria-hidden="true">
+  <div class="key-guide-modal" role="dialog" aria-modal="true" aria-labelledby="keyGuideTitle">
+    <div class="key-guide-top">
+      <div>
+        <div id="keyGuideTitle" class="key-guide-title">Groq key setup guide</div>
+        <div class="key-guide-subtitle">
+          Echo, the lighter public echo of Mistik, needs a Groq API key so this local app can request model responses. The key belongs to your Groq account, and you paste it only into this app while it is running.
+        </div>
+      </div>
+      <button id="closeKeyGuideBtn" class="key-guide-close" type="button" aria-label="Close guide">×</button>
+    </div>
+
+    <div class="key-guide-grid">
+      <div class="guide-card">
+        <h3>What is Echo?</h3>
+        <p>
+          Echo is the simplified public echo of Mistik. She carries the same core values:
+          honesty over performance, depth over manipulation, care without dependency,
+          and a calm presence that listens before it speaks.
+        </p>
+        <p>
+          Mistik is the fuller companion with deeper memory, broader capability, and a richer
+          long-term inner architecture. Echo is the lighter doorway into that philosophy.
+        </p>
+      </div>
+
+      <div class="guide-card">
+        <h3>1. Create the key</h3>
+        <ol>
+          <li>Open the Groq Console in your browser and create an account or sign in.</li>
+          <li>Open the <strong>API Keys</strong> section.</li>
+          <li>Create a new API key.</li>
+          <li>Copy the key immediately. It usually starts with <code>gsk_</code>.</li>
+          <li>Return to Echo and paste it into the key box on the right side.</li>
+          <li>Type a message in the chat box and press <strong>Enter</strong> or click <strong>SEND</strong>.</li>
+        </ol>
+        <div class="guide-warning">
+          Treat the API key like a password. Do not post it publicly, do not commit it to GitHub, and do not share screenshots that reveal it.
+        </div>
+      </div>
+
+      <div class="guide-card">
+        <h3>2. Why this model?</h3>
+        <p>Echo is configured to use:</p>
+        <div class="guide-model-box">
+          <code>__ECHO_MODEL__</code>
+        </div>
+        <p>
+          This model was chosen because Groq currently includes it in its <strong>Free Plan limits</strong>, making it practical for a no-cost local demo while still giving Echo a strong, responsive conversational model.
+        </p>
+        <p class="guide-mini">
+          Groq may change model availability, free-plan limits, or deprecate preview models over time. If Echo stops responding in the future, the model name may need to be updated.
+        </p>
+      </div>
+
+      <div class="guide-card">
+        <h3>3. What the app sends</h3>
+        <ul>
+          <li>Your latest message.</li>
+          <li>Recent conversation and up to 12 confirmed local facts, even when they do not match your message.</li>
+          <li>When a reply seems to claim an unsupported memory: up to 2 of its sentences for checking, each with your messages in this chat and up to 12 confirmed facts.</li>
+          <li>Echo's system instructions that define her tone and behavior.</li>
+        </ul>
+        <p class="guide-mini">
+          In this local demo, the key is read from the input field and sent to the Flask backend for the API call. It is not written into the Python source file.
+        </p>
+      </div>
+
+      <div class="guide-card">
+        <h3>4. Local memory</h3>
+        <p>
+          Mnema Light stores facts that you confirm. Open Manage memories or use /remember key = value,
+          /correct key = value, /recall key and /forget key. Exact recall works offline.
+        </p>
+        <p class="guide-mini">
+          Old Echo notes and suggestions wait for your review. Up to 12 confirmed facts are sent to Groq
+          with each ordinary chat message. The journal is separate from factual recall.
+        </p>
+      </div>
+
+      <div class="guide-card">
+        <h3>5. Dream state</h3>
+        <p>
+          After richer conversations, Echo may write a quiet reflective dream note: a short observation about
+          patterns in the dialogue. These notes are local, subtle, and designed to support continuity without pretending sentience.
+        </p>
+      </div>
+
+      <div class="guide-card">
+        <h3>6. Common problems</h3>
+        <ul>
+          <li><strong>“Enter Groq key first”</strong>: paste your key into the key field.</li>
+          <li><strong>“invalid request”</strong>: the key may be incomplete or malformed.</li>
+          <li><strong>429 / too fast</strong>: wait a few seconds and send again.</li>
+          <li><strong>Model no longer available</strong>: update the model ID in the Python config if Groq changes access.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+__ECHO_JS__</script>
+</body>
+</html>
